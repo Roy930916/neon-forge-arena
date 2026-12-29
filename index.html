@@ -1,0 +1,943 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>NEON FORGE // 街頭漫畫技能競技場</title>
+</head>
+<body>
+  <div id="app">
+    <!-- FULL-SCREEN COMIC TITLE SCREEN (LIVE SLOW-MO AI DUEL BACKDROP) -->
+    <section id="title-screen" aria-label="遊戲標題畫面">
+      <canvas id="title-bg-canvas" width="1280" height="720"></canvas>
+      <div class="title-audio-group">
+        <button id="btn-title-bgm" class="title-sound-btn tier2" type="button" title="切換背景音樂">🎵</button>
+        <button id="btn-title-sound" class="title-sound-btn tier2" type="button" title="切換音效">🔊</button>
+      </div>
+
+      <div class="title-hero-wrap">
+        <div class="title-badge-row">
+          <span class="title-tag-pill">CEL-SHADED ARENA</span>
+          <span class="title-tag-pill pink">100 PTS BALANCE</span>
+          <span class="title-tag-pill lime" id="title-rank-pill">🖍 塗鴉菜鳥 · 0勝</span>
+        </div>
+
+        <h1 class="title-logo" data-text="NEON FORGE">NEON FORGE</h1>
+        <p class="title-subtitle">100 PTS CUSTOM SKILL ARENA</p>
+
+        <div class="title-feature-strip">
+          <span>◎ 3 招自由配置</span>
+          <span>⚡ 5 大技能分類</span>
+          <span>⚔ 1v1 AI / 6人亂鬥 / 好友房</span>
+        </div>
+
+        <div class="title-cta-row">
+          <button id="btn-start-game" class="title-start-btn tier1" type="button">開始遊戲 ▶</button>
+          <button id="btn-title-avatar" class="title-avatar-btn tier1" type="button">🎨 角色造型</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- TOP TACTICAL HEADER (52px — STREAMLINED 3-ZONE VISUAL HIERARCHY) -->
+    <header id="top-bar">
+      <div class="brand-group">
+        <button id="btn-brand-home" class="brand brand-home-btn" type="button" title="返回標題畫面">
+          <span class="brand-mark"></span>
+          <span class="brand-title">NEON FORGE</span>
+        </button>
+        <button id="btn-rank-badge" class="rank-pill-btn tier2" type="button" title="檢視連勝段位與解鎖外觀">
+          <span id="rank-badge-icon">🖍</span>
+          <strong id="rank-badge-name">塗鴉菜鳥</strong>
+          <em id="rank-badge-streak">0勝</em>
+        </button>
+      </div>
+
+      <div class="header-tools">
+        <button id="btn-open-avatar" class="tool-cta tier2" type="button" title="角色造型工坊">🎨 造型</button>
+        <button id="btn-skill-library" class="tool-cta tier2" type="button" title="技能庫、自訂外觀與代碼分享">⚙ 技能庫</button>
+        <button id="btn-anime-presets" class="tool-cta anime-cta tier2" type="button" title="6 套動漫致敬套組與專屬造型">🔥 動漫套組</button>
+      </div>
+
+      <div class="top-controls">
+        <div class="battle-opts-anchor">
+          <button id="btn-battle-opts" class="match-picker-btn tier2" type="button" title="切換對戰模式、地圖、目標與難度">⚔ 1v1 · 對稱 ▾</button>
+          <div id="battle-opts-popover" class="battle-opts-popover tier1 hidden">
+            <div class="bopt-group">
+              <span class="bopt-label">🎮 對戰模式</span>
+              <div class="bopt-pills mode-grid">
+                <button type="button" class="mode-opt bopt-pill active" data-mode="1v1">1v1 單挑</button>
+                <button type="button" class="mode-opt bopt-pill" data-mode="3p">3人亂鬥</button>
+                <button type="button" class="mode-opt bopt-pill" data-mode="4p">4人亂鬥</button>
+                <button type="button" class="mode-opt bopt-pill" data-mode="ffa">6人亂鬥</button>
+                <button type="button" class="mode-opt bopt-pill online" data-mode="online">🌐 好友房</button>
+              </div>
+            </div>
+            <div class="bopt-group">
+              <span class="bopt-label">🗺 地圖場景（油桶＋跳板＋空投）</span>
+              <div class="bopt-pills" id="opt-map-pills">
+                <button type="button" class="bopt-pill active" data-map="arena">🏀 街頭塗鴉球場</button>
+                <button type="button" class="bopt-pill" data-map="maze">🏮 霓虹屋頂夜市</button>
+                <button type="button" class="bopt-pill" data-map="factory">⚙️ 熔岩重工煉場</button>
+              </div>
+            </div>
+            <div class="bopt-group">
+              <span class="bopt-label">🏁 勝利目標</span>
+              <div class="bopt-pills" id="opt-objective-pills">
+                <button type="button" class="bopt-pill active" data-obj="deathmatch">⚔ 死鬥模式</button>
+                <button type="button" class="bopt-pill accent" data-obj="koth">🏁 熱區搶點（3s復活）</button>
+              </div>
+            </div>
+            <div class="bopt-group">
+              <span class="bopt-label">🤖 AI 難度分級</span>
+              <div class="bopt-pills" id="opt-diff-pills">
+                <button type="button" class="bopt-pill" data-diff="novice">新手</button>
+                <button type="button" class="bopt-pill active" data-diff="standard">標準</button>
+                <button type="button" class="bopt-pill danger" data-diff="hell">地獄</button>
+              </div>
+            </div>
+            <div class="bopt-group">
+              <span class="bopt-label">⚔ 1v1 賽制</span>
+              <div class="bopt-pills" id="opt-format-pills">
+                <button type="button" class="bopt-pill active" data-format="bo1">單局決勝</button>
+                <button type="button" class="bopt-pill accent" data-format="bo3">BO3 局間反制</button>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="audio-pill-group tier2">
+          <button id="btn-bgm" class="audio-pill-btn" type="button" title="切換背景音樂">🎵</button>
+          <button id="btn-sound" class="audio-pill-btn" type="button" title="切換音效">🔊</button>
+        </div>
+        <button id="btn-play" class="play-cta tier1">立即開戰 ▶</button>
+      </div>
+    </header>
+
+    <!-- UNIFIED 3-SKILL LOADOUT (390px ZERO-SCROLL DRAWER) + FULL-BLEED PRACTICE STAGE -->
+    <main id="loadout-stage">
+      <aside id="skill-dock">
+        <!-- 3 ABILITY SLOTS + Q ULTIMATE SLOT (LMB / RMB / SPACE / Q) -->
+        <div class="ability-slots four-col">
+          <div class="ability-card active" data-slot="0" role="button" tabindex="0">
+            <div class="ab-top">
+              <span class="ab-key">LMB</span>
+              <span class="ab-cost" id="slot0-cost">59/100</span>
+            </div>
+            <div class="ab-main">
+              <span class="ab-icon" id="slot0-icon">◎</span>
+              <span class="ab-name" id="slot0-name">電漿脈衝彈</span>
+            </div>
+            <div class="ab-bottom">
+              <span class="ab-cat" id="slot0-cat">彈道</span>
+              <button type="button" class="ab-swap-chip" data-swap-slot="0" title="開啟技能庫更換 LMB">換</button>
+            </div>
+          </div>
+
+          <div class="ability-card" data-slot="1" role="button" tabindex="0">
+            <div class="ab-top">
+              <span class="ab-key">RMB</span>
+              <span class="ab-cost" id="slot1-cost">73/100</span>
+            </div>
+            <div class="ab-main">
+              <span class="ab-icon" id="slot1-icon">💣</span>
+              <span class="ab-name" id="slot1-name">高爆手榴彈</span>
+            </div>
+            <div class="ab-bottom">
+              <span class="ab-cat" id="slot1-cat">手榴彈</span>
+              <button type="button" class="ab-swap-chip" data-swap-slot="1" title="開啟技能庫更換 RMB">換</button>
+            </div>
+          </div>
+
+          <div class="ability-card" data-slot="2" role="button" tabindex="0">
+            <div class="ab-top">
+              <span class="ab-key">SPC</span>
+              <span class="ab-cost" id="slot2-cost">80/100</span>
+            </div>
+            <div class="ab-main">
+              <span class="ab-icon" id="slot2-icon">❖</span>
+              <span class="ab-name" id="slot2-name">浮游機兵群</span>
+            </div>
+            <div class="ab-bottom">
+              <span class="ab-cat" id="slot2-cat">召喚</span>
+              <button type="button" class="ab-swap-chip" data-swap-slot="2" title="開啟技能庫更換 SPACE">換</button>
+            </div>
+          </div>
+
+          <div class="ability-card ult-slot" id="slot-ult-card" data-slot="ult" role="button" tabindex="0" title="調整 Q 鍵大招種類與 100 點配點">
+            <div class="ab-top">
+              <span class="ab-key ult-key">Q 大招</span>
+              <span class="ab-cost" id="slot-ult-cost">83/100</span>
+            </div>
+            <div class="ab-main">
+              <span class="ab-icon" id="slot-ult-icon">⚡</span>
+              <span class="ab-name" id="slot-ult-name">龜派砲</span>
+            </div>
+            <div class="ab-bottom">
+              <span class="ab-cat" id="slot-ult-cat">必殺技</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- 100-POINT SKILL TOTAL BUDGET GAUGE -->
+        <div class="budget-block" id="budget-card">
+          <div class="budget-header">
+            <div class="budget-number">
+              <strong id="budget-used-text">59</strong>
+              <span>/ 100 PTS</span>
+            </div>
+            <div class="budget-meta">
+              <span class="meta-chip" id="skill-dps-chip">DPS <strong id="skill-dps-text">75.6</strong></span>
+              <span class="meta-chip warn" id="skill-windup-pill">瞬發</span>
+            </div>
+          </div>
+          <div class="gauge-track" id="skill-stacked-bar"></div>
+          <div class="budget-msg" id="budget-warning"></div>
+        </div>
+
+        <!-- COMPACT 1-LINE SPECIAL MODIFIER STRIP (CONSUMES 12-18 PTS OF 100-PT BUDGET) -->
+        <div class="mod-strip" id="skill-mod-strip">
+          <span class="mod-label">改造</span>
+          <div class="mod-pills" id="skill-mod-pills"></div>
+        </div>
+
+        <!-- CONTEXTUAL DASH / SHIELD / SUMMON CONTROLS -->
+        <div class="special-strip hidden" id="skill-special-bar">
+          <div class="special-row" id="special-damage-group">
+            <span class="sp-label" id="special-damage-label">模式</span>
+            <div class="seg-group">
+              <button type="button" class="seg-opt" id="btn-dmg-off">無傷害</button>
+              <button type="button" class="seg-opt" id="btn-dmg-on">附帶傷害</button>
+            </div>
+          </div>
+          <div class="special-row" id="special-segments-group">
+            <span class="sp-label">段數 <em id="cost-dashSegments">+0</em></span>
+            <div class="seg-group" id="dash-segment-btns">
+              <button type="button" class="seg-opt" data-seg="1">1段</button>
+              <button type="button" class="seg-opt" data-seg="2">2段</button>
+              <button type="button" class="seg-opt" data-seg="3">3段</button>
+              <button type="button" class="seg-opt" data-seg="4">4段</button>
+            </div>
+          </div>
+          <div class="special-row hidden" id="special-summon-group">
+            <span class="sp-label">數量 <em id="cost-summonCount">+0</em></span>
+            <div class="seg-group" id="summon-count-btns">
+              <button type="button" class="seg-opt" data-sum="1">1隻</button>
+              <button type="button" class="seg-opt" data-sum="2">2隻</button>
+              <button type="button" class="seg-opt" data-sum="3">3隻</button>
+              <button type="button" class="seg-opt" data-sum="4">4隻</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- ZERO-BORDER TIER-3 DIVIDED SLIDER STACK WITH 3-ZONE WARNING TRACKS -->
+        <div class="slider-stack" id="skill-sliders">
+          <div class="param-row" id="row-damage" data-param="damage">
+            <div class="param-head">
+              <label id="label-damage" for="slider-damage">單發傷害</label>
+              <div class="param-right">
+                <span class="high-cost-badge hidden">最高耗點</span>
+                <strong id="val-damage">34</strong>
+                <span class="pts-tag" id="cost-damage">+15</span>
+              </div>
+            </div>
+            <div class="range-wrap">
+              <div class="range-zones" id="zones-damage"></div>
+              <span class="range-warn-tick hidden" id="tick-damage" title="超過此值將附加紅圈前搖">⚠</span>
+              <input id="slider-damage" class="neon-range" type="range" min="10" max="90" step="1" />
+            </div>
+          </div>
+
+          <div class="param-row" id="row-size" data-param="size">
+            <div class="param-head">
+              <label id="label-size" for="slider-size">彈體大小</label>
+              <div class="param-right">
+                <span class="high-cost-badge hidden">最高耗點</span>
+                <strong id="val-size">11px</strong>
+                <span class="pts-tag" id="cost-size">+5</span>
+              </div>
+            </div>
+            <div class="range-wrap">
+              <div class="range-zones" id="zones-size"></div>
+              <span class="range-warn-tick hidden" id="tick-size" title="超過此值將附加紅圈前搖">⚠</span>
+              <input id="slider-size" class="neon-range" type="range" min="10" max="100" step="1" />
+            </div>
+          </div>
+
+          <div class="param-row" id="row-speedRange" data-param="speedRange">
+            <div class="param-head">
+              <label id="label-speedRange" for="slider-speedRange">彈速 / 射程</label>
+              <div class="param-right">
+                <span class="high-cost-badge hidden">最高耗點</span>
+                <strong id="val-speedRange">78</strong>
+                <span class="pts-tag" id="cost-speedRange">+19</span>
+              </div>
+            </div>
+            <div class="range-wrap">
+              <div class="range-zones" id="zones-speedRange"></div>
+              <span class="range-warn-tick hidden" id="tick-speedRange">⚠</span>
+              <input id="slider-speedRange" class="neon-range" type="range" min="15" max="100" step="1" />
+            </div>
+          </div>
+
+          <div class="param-row" id="row-cooldown" data-param="cooldown">
+            <div class="param-head">
+              <label id="label-cooldown" for="slider-cooldown">冷卻時間</label>
+              <div class="param-right">
+                <span class="high-cost-badge hidden">最高耗點</span>
+                <strong id="val-cooldown">0.90s</strong>
+                <span class="pts-tag" id="cost-cooldown">+15</span>
+              </div>
+            </div>
+            <div class="range-wrap">
+              <div class="range-zones" id="zones-cooldown"></div>
+              <span class="range-warn-tick hidden" id="tick-cooldown">⚠</span>
+              <input id="slider-cooldown" class="neon-range" type="range" min="0.5" max="6.0" step="0.05" />
+            </div>
+          </div>
+
+          <div class="param-row" id="row-count" data-param="count">
+            <div class="param-head">
+              <label id="label-count" for="slider-count">發射數量</label>
+              <div class="param-right">
+                <span class="high-cost-badge hidden">最高耗點</span>
+                <strong id="val-count">2 發</strong>
+                <span class="pts-tag" id="cost-count">+2</span>
+              </div>
+            </div>
+            <div class="range-wrap">
+              <div class="range-zones" id="zones-count"></div>
+              <span class="range-warn-tick hidden" id="tick-count">⚠</span>
+              <input id="slider-count" class="neon-range" type="range" min="1" max="7" step="1" />
+            </div>
+          </div>
+        </div>
+
+        <!-- Q ULTIMATE 100-PT ALLOCATION EDITOR (SHOWN WHEN Q SLOT SELECTED) -->
+        <div id="ult-editor-panel" class="ult-editor hidden">
+          <div class="ult-type-pills" id="ult-type-pills" role="group" aria-label="選擇大招種類">
+            <button type="button" class="ult-pill active" data-ult="kame_beam">⚡ 龜派砲</button>
+            <button type="button" class="ult-pill" data-ult="shrine_domain">🔮 伏魔殿</button>
+            <button type="button" class="ult-pill" data-ult="the_world">⭐ 時停</button>
+            <button type="button" class="ult-pill" data-ult="serious_punch">👊 認真拳</button>
+            <button type="button" class="ult-pill" data-ult="meteor_drop">☄️ 隕石</button>
+            <button type="button" class="ult-pill" data-ult="super_awaken">🔥 覺醒</button>
+          </div>
+          <div class="ult-desc-box" id="ult-desc-text">橫貫全場的超巨青白氣功波，持續掃射多段重擊並引爆油桶</div>
+
+          <div class="slider-stack" id="ult-sliders">
+            <div class="param-row" id="ult-row-power">
+              <div class="param-head">
+                <label id="ult-label-power" for="ult-slider-power">光束威力</label>
+                <div class="param-right">
+                  <strong id="ult-val-power">30/段</strong>
+                  <span class="pts-tag" id="ult-cost-power">+26</span>
+                </div>
+              </div>
+              <div class="range-wrap">
+                <div class="range-zones" style="background:linear-gradient(90deg,#1D5BFF 0%,#1D5BFF 55%,#FFE600 55%,#FFE600 82%,#FF1E6E 82%,#FF1E6E 100%)"></div>
+                <input id="ult-slider-power" class="neon-range" type="range" min="20" max="100" step="2" />
+              </div>
+            </div>
+
+            <div class="param-row" id="ult-row-scale">
+              <div class="param-head">
+                <label id="ult-label-scale" for="ult-slider-scale">光束寬度</label>
+                <div class="param-right">
+                  <strong id="ult-val-scale">90px</strong>
+                  <span class="pts-tag" id="ult-cost-scale">+20</span>
+                </div>
+              </div>
+              <div class="range-wrap">
+                <div class="range-zones" style="background:linear-gradient(90deg,#00D4FF 0%,#00D4FF 60%,#FFE600 60%,#FFE600 85%,#FF1E6E 85%,#FF1E6E 100%)"></div>
+                <input id="ult-slider-scale" class="neon-range" type="range" min="20" max="100" step="2" />
+              </div>
+            </div>
+
+            <div class="param-row" id="ult-row-duration">
+              <div class="param-head">
+                <label id="ult-label-duration" for="ult-slider-duration">掃射時間</label>
+                <div class="param-right">
+                  <strong id="ult-val-duration">1.45s</strong>
+                  <span class="pts-tag" id="ult-cost-duration">+18</span>
+                </div>
+              </div>
+              <div class="range-wrap">
+                <div class="range-zones" style="background:linear-gradient(90deg,#B8FF00 0%,#B8FF00 60%,#FFE600 60%,#FFE600 86%,#FF1E6E 86%,#FF1E6E 100%)"></div>
+                <input id="ult-slider-duration" class="neon-range" type="range" min="20" max="100" step="2" />
+              </div>
+            </div>
+
+            <div class="param-row" id="ult-row-chargeSpeed">
+              <div class="param-head">
+                <label id="ult-label-chargeSpeed" for="ult-slider-chargeSpeed">充能效率（時間＋擊殺）</label>
+                <div class="param-right">
+                  <strong id="ult-val-chargeSpeed">+3.8%/s · 殺+44%</strong>
+                  <span class="pts-tag" id="ult-cost-chargeSpeed">+17</span>
+                </div>
+              </div>
+              <div class="range-wrap">
+                <div class="range-zones" style="background:linear-gradient(90deg,#9B4DFF 0%,#9B4DFF 58%,#FFE600 58%,#FFE600 84%,#FF1E6E 84%,#FF1E6E 100%)"></div>
+                <input id="ult-slider-chargeSpeed" class="neon-range" type="range" min="20" max="100" step="2" />
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- COMPACT FOOTER: NAME + COLOR + RANDOM FUN + LOCK -->
+        <div class="dock-footer">
+          <div class="dock-footer-top" id="dock-footer-top">
+            <input id="skill-name-input" type="text" maxlength="14" placeholder="技能名稱" aria-label="技能名稱" />
+            <div id="skill-color-swatches" class="dot-swatches"></div>
+          </div>
+          <div class="dock-footer-bottom">
+            <div class="dock-footer-btns">
+              <button id="btn-random-fun" class="random-fun-btn tier2" type="button" title="一鍵生成接近 90–100 點的合法趣味配點">🎲 隨機整活</button>
+              <button id="btn-save-to-lib" class="save-lib-btn tier2" type="button" title="將目前微調好的技能存入「我的自訂」技能庫">💾 存進庫</button>
+            </div>
+            <label class="lock-switch" title="超標時自動鎖定滑桿上限">
+              <input type="checkbox" id="toggle-hard-lock" checked />
+              <span>上限鎖定</span>
+            </label>
+          </div>
+        </div>
+      </aside>
+
+      <!-- RIGHT FULL-BLEED INTERACTIVE PRACTICE RANGE -->
+      <section id="practice-stage">
+        <canvas id="dummy-canvas"></canvas>
+
+        <!-- UNIFIED MINIMAL TELEMETRY STRIP (TOP-LEFT) -->
+        <div class="stage-telemetry-strip">
+          <span class="tele-stat">DPS <strong id="dummy-live-dps">0</strong></span>
+          <span class="tele-sep"></span>
+          <span class="tele-stat">單擊 <strong id="dummy-max-hit">0</strong></span>
+          <span class="tele-sep"></span>
+          <button id="btn-reset-dummy" class="tele-strip-btn" type="button">重置</button>
+          <span class="tele-sep"></span>
+          <button id="btn-dummy-shoot" class="tele-strip-btn shoot-toggle" type="button" title="開啟後木樁會定時發射測試彈，方便練習護盾 Parry 反彈與閃避">🎯 還擊：關</button>
+          <span class="tele-sep"></span>
+          <button id="btn-dummy-move" class="tele-strip-btn shoot-toggle" type="button" title="開啟後木樁會自動走位並閃避紅圈與大招軌道，方便練預判">🏃 移動：關</button>
+        </div>
+
+        <!-- COLLAPSIBLE DRAWER TOGGLE (BOTTOM-LEFT OF PRACTICE STAGE) -->
+        <button id="btn-toggle-drawer" class="drawer-toggle-btn tier2" type="button">◀ 收合工坊</button>
+
+        <!-- 3-SKILL + Q ULTIMATE PRACTICE ABILITY DOCK -->
+        <div class="stage-ability-bar">
+          <div class="stage-ab-item" id="stage-ab-0">
+            <span class="stage-ab-key">LMB</span>
+            <strong id="stage-ab-name-0">電漿脈衝彈</strong>
+            <span class="stage-ab-status" id="stage-ab-status-0">就緒</span>
+          </div>
+          <div class="stage-ab-item" id="stage-ab-1">
+            <span class="stage-ab-key">RMB</span>
+            <strong id="stage-ab-name-1">高爆手榴彈</strong>
+            <span class="stage-ab-status" id="stage-ab-status-1">就緒</span>
+          </div>
+          <div class="stage-ab-item" id="stage-ab-2">
+            <span class="stage-ab-key">SPACE</span>
+            <strong id="stage-ab-name-2">浮游機兵群</strong>
+            <span class="stage-ab-status" id="stage-ab-status-2">就緒</span>
+          </div>
+          <div class="stage-ab-item ult-stage-item" id="stage-ab-ult" role="button" tabindex="0" title="按 Q 鍵或點擊測試施放大招">
+            <span class="stage-ab-key ult">Q</span>
+            <strong id="stage-ab-name-ult">終極龜派氣功</strong>
+            <span class="stage-ab-status" id="stage-ab-status-ult">100%</span>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- FULL-SCREEN ARENA BATTLE VIEW -->
+    <section id="arena-view" class="hidden">
+      <canvas id="arena-canvas" width="1280" height="720"></canvas>
+
+      <div id="arena-hud">
+        <!-- TOP-CENTER DIEGETIC COMIC SCORE CAPSULE (1v1 VS BAR / FFA COUNT) -->
+        <div class="hud-top-bar" id="hud-top-capsule">
+          <div class="hud-vs-wrap" id="hud-vs-wrap">
+            <div class="vs-side left">
+              <div class="hud-avatar-frame p1" id="hud-avatar-frame-p1">
+                <canvas id="hud-avatar-p1" width="44" height="44"></canvas>
+              </div>
+              <span class="vs-round-pips hidden" id="vs-p1-rounds">○○</span>
+              <span class="vs-perk-chips hidden" id="vs-p1-perks"></span>
+              <span id="vs-p1-name">我方</span>
+              <div class="vs-hp-track"><div class="vs-hp-fill p1" id="vs-p1-hp"></div></div>
+            </div>
+            <span class="vs-badge" id="hud-vs-timer">00:00</span>
+            <div class="vs-side right">
+              <div class="vs-hp-track"><div class="vs-hp-fill p2" id="vs-p2-hp"></div></div>
+              <span id="vs-p2-name">對手</span>
+              <span class="vs-perk-chips hidden" id="vs-p2-perks"></span>
+              <span class="vs-round-pips hidden" id="vs-p2-rounds">○○</span>
+              <div class="hud-avatar-frame p2" id="hud-avatar-frame-p2">
+                <canvas id="hud-avatar-p2" width="44" height="44"></canvas>
+              </div>
+            </div>
+          </div>
+
+          <div class="hud-ffa-wrap hidden" id="hud-ffa-wrap">
+            <span class="hud-chip" id="hud-mode-label">6人亂鬥</span>
+            <span class="hud-chip" id="hud-alive-label">剩餘 6 / 6</span>
+            <span class="hud-chip timer" id="hud-timer-label">00:00</span>
+            <span class="hud-chip kills" id="hud-kills-label">擊殺 0</span>
+          </div>
+
+          <span class="hud-chip danger hidden" id="hud-zone-label">縮圈中</span>
+        </div>
+
+        <button id="btn-exit-arena" class="hud-exit-btn tier2">ESC 返回</button>
+
+        <!-- BOTTOM CENTER 3-SKILL COMBAT DOCK -->
+        <div class="combat-dock">
+          <div class="combat-hp-wrap">
+            <div class="combat-hp-head">
+              <span id="hud-player-name">自由配裝</span>
+              <strong id="hud-hp-text">240 / 240</strong>
+            </div>
+            <div class="combat-hp-track">
+              <div class="combat-hp-fill" id="hud-hp-fill"></div>
+              <div class="combat-shield-fill" id="hud-shield-fill"></div>
+            </div>
+          </div>
+
+          <div class="combat-abilities">
+            <div class="combat-ab-card" id="hud-skill-0">
+              <svg viewBox="0 0 64 64" class="cd-svg">
+                <circle class="cd-bg" cx="32" cy="32" r="27"></circle>
+                <circle class="cd-arc" id="hud-cd-arc-0" cx="32" cy="32" r="27"></circle>
+              </svg>
+              <div class="cd-center">
+                <span class="cd-key">LMB</span>
+                <strong class="cd-val" id="hud-cd-text-0">OK</strong>
+              </div>
+              <span class="cd-label" id="hud-skill-name-0">技能 1</span>
+              <div class="dash-pips" id="hud-pips-0"></div>
+            </div>
+
+            <div class="combat-ab-card" id="hud-skill-1">
+              <svg viewBox="0 0 64 64" class="cd-svg">
+                <circle class="cd-bg" cx="32" cy="32" r="27"></circle>
+                <circle class="cd-arc" id="hud-cd-arc-1" cx="32" cy="32" r="27"></circle>
+              </svg>
+              <div class="cd-center">
+                <span class="cd-key">RMB</span>
+                <strong class="cd-val" id="hud-cd-text-1">OK</strong>
+              </div>
+              <span class="cd-label" id="hud-skill-name-1">技能 2</span>
+              <div class="dash-pips" id="hud-pips-1"></div>
+            </div>
+
+            <div class="combat-ab-card" id="hud-skill-2">
+              <svg viewBox="0 0 64 64" class="cd-svg">
+                <circle class="cd-bg" cx="32" cy="32" r="27"></circle>
+                <circle class="cd-arc" id="hud-cd-arc-2" cx="32" cy="32" r="27"></circle>
+              </svg>
+              <div class="cd-center">
+                <span class="cd-key">SPC</span>
+                <strong class="cd-val" id="hud-cd-text-2">OK</strong>
+              </div>
+              <span class="cd-label" id="hud-skill-name-2">技能 3</span>
+              <div class="dash-pips" id="hud-pips-2"></div>
+            </div>
+
+            <div class="combat-ab-card ult-hud-card" id="hud-ult-card" role="button" tabindex="0" title="滿 100% 按 Q 鍵施放大招！">
+              <svg viewBox="0 0 64 64" class="cd-svg">
+                <circle class="cd-bg" cx="32" cy="32" r="27"></circle>
+                <circle class="cd-arc ult-arc" id="hud-ult-arc" cx="32" cy="32" r="27"></circle>
+              </svg>
+              <div class="cd-center">
+                <span class="cd-key ult">Q 大招</span>
+                <strong class="cd-val" id="hud-ult-text">15%</strong>
+              </div>
+              <span class="cd-label" id="hud-ult-name">終極龜派氣功</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- MOBILE / TABLET DUAL-JOYSTICK TOUCH OVERLAY (AUTO-SHOWN ON TOUCH DEVICES) -->
+        <div id="touch-controls" class="touch-controls hidden" aria-label="觸控操作介面">
+          <div class="touch-joy-zone">
+            <div id="touch-joy-base" class="touch-joy-base">
+              <div id="touch-joy-knob" class="touch-joy-knob"></div>
+            </div>
+          </div>
+          <div class="touch-pad-cluster">
+            <button id="touch-btn-ult" class="touch-pad ult" type="button">
+              <span class="touch-pad-key">Q</span>
+              <strong id="touch-cd-ult">15%</strong>
+            </button>
+            <button id="touch-btn-2" class="touch-pad spc" type="button">
+              <span class="touch-pad-key">SPC</span>
+              <strong id="touch-cd-2">技3</strong>
+            </button>
+            <button id="touch-btn-1" class="touch-pad rmb" type="button">
+              <span class="touch-pad-key">RMB</span>
+              <strong id="touch-cd-1">技2</strong>
+            </button>
+            <button id="touch-btn-0" class="touch-pad lmb" type="button">
+              <span class="touch-pad-key">LMB</span>
+              <strong id="touch-cd-0">技1</strong>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- BO3 MID-MATCH 15-SECOND ROUNDS PERK DRAFT + COUNTER-TWEAK OVERLAY -->
+      <div id="bo3-intermission" class="modal-backdrop bo3-backdrop hidden">
+        <div class="result-card bo3-card tier1">
+          <div class="bo3-head">
+            <span class="result-banner small" id="bo3-round-banner">ROUND 1 勝！</span>
+            <span class="bo3-score-pill" id="bo3-score-text">1 - 0</span>
+            <span class="bo3-timer-pill" id="bo3-timer-text">15s</span>
+          </div>
+          <div id="bo3-perk-section" class="bo3-perk-section">
+            <div id="bo3-perk-title" class="bo3-perk-title">🃏 敗方逆轉抽卡！從 3 張漫畫強化卡選 1 張帶進下一回合</div>
+            <div id="bo3-perk-grid" class="bo3-perk-grid"></div>
+          </div>
+          <p class="result-sub" id="bo3-sub-text">檢視對手剛才的配點，馬上反制換技再打下一回合！</p>
+          <div class="result-compare-grid" id="bo3-compare-grid"></div>
+          <div class="result-actions">
+            <button id="btn-bo3-open-lib" class="tool-cta tier2" type="button">⚙ 開啟技能庫反制換技</button>
+            <button id="btn-bo3-ready" class="play-cta tier1" type="button">立即開打下一局 ▶</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- POST-MATCH RESULT OVERLAY (WITH VS PORTRAITS + SIDE-BY-SIDE BUILD COMPARISON + STEAL OPPONENT BUILD!) -->
+      <div id="result-overlay" class="modal-backdrop result-backdrop hidden">
+        <div class="result-card wide-result tier1">
+          <div class="result-banner" id="result-tag">K.O. VICTORY!</div>
+          <p class="result-sub" id="result-subtitle"></p>
+          <div class="result-vs-avatars" id="result-vs-avatars">
+            <div class="res-av-col">
+              <div class="res-av-frame p1"><canvas id="result-avatar-p1" width="84" height="84"></canvas></div>
+              <span id="result-avatar-name-p1">我方</span>
+            </div>
+            <span class="res-vs-emblem">VS</span>
+            <div class="res-av-col">
+              <div class="res-av-frame p2"><canvas id="result-avatar-p2" width="84" height="84"></canvas></div>
+              <span id="result-avatar-name-p2">對手</span>
+            </div>
+          </div>
+          <div class="result-stats" id="result-stats"></div>
+          <div class="result-compare-grid" id="result-compare-grid"></div>
+          <div class="result-actions">
+            <button id="btn-rematch" class="play-cta tier1">再來一場 ▶</button>
+            <button id="btn-back-workshop" class="ghost-btn tier2">🔧 微調技能</button>
+            <button id="btn-steal-build" class="steal-btn tier2">📋 偷學對手配點</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- SKILL LIBRARY & QUICK FILTER MODAL (⚙ 設定技能 + 3-SKILL LOADOUT PRESETS) -->
+    <div id="skill-library-modal" class="modal-backdrop lib-top-modal hidden">
+      <div class="modal-card skill-lib-card tier1">
+        <div class="modal-head">
+          <div class="lib-head-tabs">
+            <button type="button" class="lib-mode-tab active" id="tab-lib-skills">⚙ 單招技能庫</button>
+            <button type="button" class="lib-mode-tab" id="tab-lib-presets">🔥 動漫＆3招套組</button>
+          </div>
+          <div class="lib-head-extras">
+            <button id="btn-custom-skill" class="lib-head-btn tier2" type="button" title="自訂技能外觀與動漫特效">＋ 自訂外觀</button>
+            <button id="btn-code-modal" class="lib-head-btn tier2" type="button" title="技能代碼分享與匯入">📋 代碼</button>
+            <button id="btn-close-lib-modal" class="ghost-icon-btn tier2" type="button">✕</button>
+          </div>
+        </div>
+
+        <!-- PANEL A: SINGLE SKILL LIBRARY -->
+        <div id="lib-skills-panel" class="lib-panel-body">
+
+        <!-- CURRENT 3 EQUIPPED SLOTS SELECTOR -->
+        <div class="lib-slot-tabs" id="lib-slot-tabs">
+          <button type="button" class="lib-slot-tab tier2 active" data-lib-slot="0">
+            <span class="ab-key">LMB</span>
+            <strong id="lib-slot-name-0">電漿脈衝彈</strong>
+            <em id="lib-slot-pts-0">59/100</em>
+          </button>
+          <button type="button" class="lib-slot-tab tier2" data-lib-slot="1">
+            <span class="ab-key">RMB</span>
+            <strong id="lib-slot-name-1">高爆手榴彈</strong>
+            <em id="lib-slot-pts-1">73/100</em>
+          </button>
+          <button type="button" class="lib-slot-tab tier2" data-lib-slot="2">
+            <span class="ab-key">SPACE</span>
+            <strong id="lib-slot-name-2">浮游機兵群</strong>
+            <em id="lib-slot-pts-2">80/100</em>
+          </button>
+        </div>
+
+        <!-- QUICK FILTER TOOLBAR -->
+        <div class="lib-toolbar">
+          <div class="lib-toolbar-row">
+            <div class="lib-search-wrap">
+              <input id="lib-search-input" type="text" placeholder="搜尋技能名稱或標籤..." autocomplete="off" />
+              <button id="lib-search-clear" class="lib-search-clear hidden" type="button" title="清除搜尋">✕</button>
+            </div>
+            <div class="lib-cat-pills" id="lib-cat-pills">
+              <button type="button" class="lib-pill active" data-cat="all">全部</button>
+              <button type="button" class="lib-pill" data-cat="projectile">◎ 彈道射擊</button>
+              <button type="button" class="lib-pill" data-cat="aoe">💣 範圍爆破</button>
+              <button type="button" class="lib-pill" data-cat="dash">⚡ 位移斬擊</button>
+              <button type="button" class="lib-pill" data-cat="shield">◈ 防禦領域</button>
+              <button type="button" class="lib-pill" data-cat="summon">✨ 召喚分身</button>
+              <button type="button" class="lib-pill" data-cat="melee">⚔ 武器揮砍</button>
+              <button type="button" class="lib-pill" data-cat="tether">⛓ 鎖鏈鉤爪</button>
+            </div>
+          </div>
+
+          <div class="lib-toolbar-row secondary">
+            <div class="lib-filter-group" id="lib-source-pills">
+              <button type="button" class="lib-mini-pill active" data-source="all">全部來源</button>
+              <button type="button" class="lib-mini-pill anime" data-source="anime">🔥 動漫致敬</button>
+              <button type="button" class="lib-mini-pill" data-source="builtin">經典內建</button>
+              <button type="button" class="lib-mini-pill" data-source="custom">我的自訂</button>
+            </div>
+
+            <div class="lib-filter-group" id="lib-trait-pills">
+              <button type="button" class="lib-mini-pill trait" data-trait="instant">⚡ 瞬發</button>
+              <button type="button" class="lib-mini-pill trait" data-trait="windup">⚠ 紅圈高傷</button>
+              <button type="button" class="lib-mini-pill trait" data-trait="shortCd">⏱ 短冷卻</button>
+            </div>
+
+            <div class="lib-sort-wrap">
+              <label for="lib-sort-select">排序</label>
+              <select id="lib-sort-select">
+                <option value="default">預設</option>
+                <option value="cost_desc">點數高→低</option>
+                <option value="dps_desc">DPS 高→低</option>
+                <option value="cd_asc">冷卻短→長</option>
+              </select>
+            </div>
+          </div>
+        </div>
+
+        <div class="lib-meta-bar">
+          <span id="lib-result-count">共 13 招技能</span>
+          <span class="lib-rule-note">🚫 嚴禁重複攜帶：已裝備於其他槽位之技能可直接互換</span>
+        </div>
+
+        <div id="lib-card-grid" class="lib-card-grid"></div>
+        </div>
+
+        <!-- PANEL B: 3-SKILL LOADOUT PRESETS (UP TO 6 SAVED SETS) -->
+        <div id="lib-presets-panel" class="lib-panel-body hidden">
+          <div class="preset-save-bar">
+            <input id="preset-name-input" type="text" maxlength="12" placeholder="輸入套組名稱（例：風箏狙擊組）" />
+            <button id="btn-save-preset" class="play-cta small tier1" type="button">💾 儲存目前 3 招為套組</button>
+          </div>
+          <div id="preset-feedback" class="code-feedback"></div>
+          <div id="lib-preset-grid" class="lib-preset-grid"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 7-LAYER COMIC AVATAR STUDIO MODAL (🎨 角色造型) -->
+    <div id="avatar-modal" class="modal-backdrop lib-top-modal hidden">
+      <div class="modal-card avatar-studio-card tier1">
+        <div class="modal-head">
+          <h3>🎨 角色造型工坊 <small class="av-fair-tag">純外觀 · 零數值影響</small></h3>
+          <button id="btn-close-avatar-modal" class="ghost-icon-btn tier2" type="button">✕</button>
+        </div>
+
+        <div class="avatar-studio-body">
+          <!-- LEFT PREVIEW COLUMN -->
+          <div class="av-left-col">
+            <div class="av-hero-box">
+              <canvas id="avatar-preview-canvas" width="180" height="180"></canvas>
+            </div>
+
+            <div class="av-expr-bar" id="avatar-expr-bar">
+              <button type="button" class="av-expr-btn active" data-expr="idle">待機</button>
+              <button type="button" class="av-expr-btn" data-expr="attack">攻擊</button>
+              <button type="button" class="av-expr-btn" data-expr="hit">受擊</button>
+              <button type="button" class="av-expr-btn" data-expr="victory">勝利</button>
+            </div>
+
+            <div class="av-mini-wrap">
+              <span class="av-mini-label">實戰比例預覽（360° 旋轉準星）</span>
+              <canvas id="avatar-mini-battle-canvas" width="224" height="86"></canvas>
+            </div>
+
+            <div class="av-left-actions">
+              <div class="av-left-sub-actions">
+                <button id="btn-avatar-random" class="random-fun-btn tier2" type="button">🎲 隨機捏臉</button>
+                <button id="btn-avatar-reset" class="ghost-btn tier2" type="button">重置</button>
+              </div>
+              <button id="btn-avatar-apply" class="play-cta tier1" type="button">✓ 完成並套用</button>
+            </div>
+          </div>
+
+          <!-- RIGHT CATEGORY TABS & CANVAS THUMBNAIL GRID -->
+          <div class="av-right-col">
+            <div class="av-tab-bar" id="avatar-tab-bar"></div>
+            <div class="av-item-grid" id="avatar-item-grid"></div>
+            <div class="av-colors-panel hidden" id="avatar-colors-panel"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- RANK & COSMETIC UNLOCKS MODAL -->
+    <div id="rank-modal" class="modal-backdrop lib-top-modal hidden">
+      <div class="modal-card rank-modal-card tier1">
+        <div class="modal-head">
+          <h3>🏆 連勝段位與解鎖外觀</h3>
+          <button id="btn-close-rank-modal" class="ghost-icon-btn tier2" type="button">✕</button>
+        </div>
+        <div class="rank-hero-box" id="rank-hero-box"></div>
+        <div class="rank-stats-row" id="rank-stats-row"></div>
+        <div class="rank-unlock-group">
+          <span class="bopt-label">💥 擊殺漫畫狀聲字（依勝場解鎖）</span>
+          <div class="rank-unlock-pills" id="rank-ko-pills"></div>
+        </div>
+        <div class="rank-unlock-group">
+          <span class="bopt-label">🎨 角色描邊樣式（依勝場解鎖）</span>
+          <div class="rank-unlock-pills" id="rank-outline-pills"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- CUSTOM SKILL CREATOR MODAL -->
+    <div id="custom-skill-modal" class="modal-backdrop hidden">
+      <div class="modal-card wide tier1">
+        <div class="modal-head">
+          <h3>自訂技能工作台（套用模型並調參建立專屬技能）</h3>
+          <button id="btn-close-custom-modal" class="ghost-icon-btn tier2">✕</button>
+        </div>
+
+        <div class="custom-modal-grid">
+          <div class="custom-col">
+            <div class="custom-section-title">1. 先選技能分類（只顯示該分類專屬外觀與動漫特效）</div>
+            <div class="cs-type-pills" id="cs-type-pills" role="group" aria-label="自訂技能分類">
+              <button type="button" class="cs-type-pill active" data-type="projectile">◎ 彈道</button>
+              <button type="button" class="cs-type-pill" data-type="aoe">💣 爆破</button>
+              <button type="button" class="cs-type-pill" data-type="dash">⚡ 位移</button>
+              <button type="button" class="cs-type-pill" data-type="shield">◈ 護盾</button>
+              <button type="button" class="cs-type-pill" data-type="summon">✨ 召喚</button>
+              <button type="button" class="cs-type-pill" data-type="melee">⚔ 揮砍</button>
+              <button type="button" class="cs-type-pill" data-type="tether">⛓ 鎖鏈</button>
+            </div>
+            <input type="hidden" id="cs-type" value="projectile" />
+
+            <div class="model-preview-box">
+              <canvas id="model-preview-canvas" width="144" height="144"></canvas>
+              <div class="model-picker-fields">
+                <label class="field-lbl">技能名稱
+                  <input id="cs-name" type="text" maxlength="14" placeholder="例如：認真一拳 / 白金替身" />
+                </label>
+                <div class="field-lbl">
+                  <span id="cs-app-label">外觀與動漫特效（僅顯示此分類）</span>
+                  <div id="cs-appearance-grid" class="cs-appearance-grid"></div>
+                </div>
+                <div id="cs-app-desc" class="cs-app-desc">選擇外觀即可即時預覽實戰特效！</div>
+              </div>
+            </div>
+
+            <div id="cs-poly-wrap" class="hidden">
+              <label class="field-lbl">自訂模型頂點 JSON（正規化座標 -1 ~ 1，3~12 點）</label>
+              <textarea id="cs-poly-input" rows="2" spellcheck="false">[[1,0],[0.2,0.85],[-0.9,0.5],[-0.4,0],[-0.9,-0.5],[0.2,-0.85]]</textarea>
+            </div>
+
+            <div class="custom-section-title">2. 裝備到欄位或存入技能庫</div>
+            <div class="cs-action-row">
+              <button id="btn-cs-equip-0" class="ghost-btn tier2">裝備左鍵 (1)</button>
+              <button id="btn-cs-equip-1" class="ghost-btn tier2">裝備右鍵 (2)</button>
+              <button id="btn-cs-equip-2" class="ghost-btn tier2">裝備空白 (3)</button>
+              <button id="btn-cs-save" class="play-cta small tier1">存入技能庫</button>
+            </div>
+            <div id="cs-feedback" class="code-feedback"></div>
+          </div>
+
+          <div class="custom-col">
+            <div class="custom-section-title" id="cs-lib-title">此分類藍圖與自訂技能（點擊套用至目前槽位）</div>
+            <div id="cs-library-list" class="cs-library-list"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- FRIEND ROOM 1v1 ONLINE MODAL -->
+    <div id="room-modal" class="modal-backdrop hidden">
+      <div class="modal-card tier1">
+        <div class="modal-head">
+          <h3>好友房 1v1 即時連線 PK（伺服器權威驗證）</h3>
+          <button id="btn-close-room-modal" class="ghost-icon-btn tier2">✕</button>
+        </div>
+        <p class="modal-sub">建立或加入房間時，WebSocket 伺服器會強制驗證雙方 3 招技能皆不超過 100 點預算。</p>
+
+        <div class="room-grid">
+          <div class="room-box">
+            <strong>建立好友房</strong>
+            <p class="modal-sub">產生 4 位數房號並自選趣味規則與地圖</p>
+            <div class="room-rules-box">
+              <label class="room-rule-chk"><input type="checkbox" id="room-rule-random" /> <span>🎲 每局盲盒隨機 100 點技能</span></label>
+              <label class="room-rule-chk"><input type="checkbox" id="room-rule-urf" /> <span>⚡ 無限火力（CD 減半＋1.4x 彈速）</span></label>
+              <label class="room-rule-chk"><input type="checkbox" id="room-rule-nosummon" /> <span>⚔ 禁召喚純操作對決</span></label>
+              <label class="room-rule-chk"><input type="checkbox" id="room-rule-koth" /> <span>🏁 中央熱區搶點（3s復活 · 先滿 100% 勝）</span></label>
+              <div class="room-map-row">
+                <span>👥 人數</span>
+                <select id="room-max-players">
+                  <option value="2">2 人單挑 (1v1)</option>
+                  <option value="3">3 人亂鬥 (3P)</option>
+                  <option value="4">4 人亂鬥 (4P)</option>
+                </select>
+              </div>
+              <div class="room-map-row">
+                <span>🗺 地圖</span>
+                <select id="room-map-select">
+                  <option value="arena">🏀 街頭塗鴉球場</option>
+                  <option value="maze">🏮 霓虹屋頂夜市</option>
+                  <option value="factory">⚙️ 熔岩重工煉場</option>
+                </select>
+              </div>
+            </div>
+            <button id="btn-create-room" class="play-cta small tier1">建立房間</button>
+            <div id="room-code-display" class="room-code-display hidden">
+              <span>房號</span>
+              <strong id="room-code-value">----</strong>
+              <em id="room-lobby-status">等待好友連線中 (1/2)...</em>
+              <div class="room-lobby-actions">
+                <button id="btn-copy-invite" class="ghost-btn tier2" type="button">🔗 複製邀請連結</button>
+                <button id="btn-room-start-now" class="play-cta small tier1 hidden" type="button">立即開戰 ▶</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="room-box">
+            <strong>加入好友房</strong>
+            <p class="modal-sub">輸入好友的 4 位數房號立即開戰</p>
+            <input id="room-code-input" type="text" maxlength="4" inputmode="numeric" placeholder="輸入 4 位數房號" />
+            <button id="btn-join-room" class="ghost-btn tier2">驗證配點並加入</button>
+          </div>
+        </div>
+
+        <div id="room-roster" class="room-roster hidden"></div>
+        <div id="room-feedback" class="code-feedback"></div>
+      </div>
+    </div>
+
+    <!-- SKILL CODE MODAL -->
+    <div id="code-modal" class="modal-backdrop hidden">
+      <div class="modal-card tier1">
+        <div class="modal-head">
+          <h3>3 技能配點代碼</h3>
+          <button id="btn-close-code-modal" class="ghost-icon-btn tier2">✕</button>
+        </div>
+        <p class="modal-sub">複製短代碼分享你的 3 招自由配置；匯入時強制通過 100 點平衡公式驗證。</p>
+        <textarea id="code-textarea" rows="3" spellcheck="false" placeholder="貼上 NFA4:... 代碼"></textarea>
+        <div id="code-feedback" class="code-feedback"></div>
+        <div class="modal-actions">
+          <button id="btn-copy-code" class="play-cta small tier1">複製代碼</button>
+          <button id="btn-import-code" class="ghost-btn tier2">匯入並驗證</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- COMIC TOAST BANNER -->
+    <div id="comic-toast" class="comic-toast hidden">📋 已複製對手配點！</div>
+  </div>
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>
