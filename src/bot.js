@@ -23,23 +23,53 @@ export const AI_DIFFICULTIES = {
 };
 
 const BOT_NAMES = [
-  'VORTEX-09',
-  'KINETIC-X',
-  'NOVA-77',
-  'PHANTOM-V',
-  'AEGIS-04',
-  'SOLARIS-K',
+  '巷口阿伯',
+  '手滑按到大招',
+  '只拉滿攻速',
+  '別躲紅圈',
+  '滑鼠沒電了',
+  '吃我一記滑步',
+  'KetchupKing',
+  'LagMaster99',
+  '鍵盤敲到冒煙',
+  '我就愛貼臉',
+  '全點傷害不點命',
+  '手榴彈丟腳下',
+  '網路線被貓咬',
+  '下班只想開扁',
+  '路過撿尾刀',
+  '紅圈是我家',
+  '豆漿加蛋不加糖',
+  'PixelBrawler',
+  'NoAimJustVibes',
+  'TrashCanPro',
+  '炸彈超人阿明',
+  '不要追我了啦',
+  '隔壁老王開大',
+  '這配點穩贏',
 ];
 
-const SKILL_PREFIXES = ['電漿', '量子', '霓虹', '重擊', '幻影', '脈衝', '極速', '軌道'];
+let botNameDeck = [];
+function pickUniqueBotName() {
+  if (botNameDeck.length === 0) {
+    botNameDeck = [...BOT_NAMES];
+    for (let i = botNameDeck.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [botNameDeck[i], botNameDeck[j]] = [botNameDeck[j], botNameDeck[i]];
+    }
+  }
+  return botNameDeck.pop();
+}
+
+const SKILL_PREFIXES = ['爆裂', '重管', '塗鴉', '硬派', '暴走', '碎骨', '極速', '廢鐵'];
 const SKILL_SUFFIXES = {
-  projectile: ['射線', '連彈', '穿甲砲', '飛刃'],
-  aoe: ['手榴彈', '爆裂雷', '電漿雷', '震撼彈'],
-  dash: ['閃斬', '突刺', '瞬移步', '連閃'],
-  shield: ['護盾', '力場壁', '反震盾', '障壁'],
-  summon: ['機兵', '浮游砲', '蜂群', '哨兵'],
-  melee: ['斬月刀', '鬼斬刃', '破彈刀', '電鋸刃'],
-  tether: ['鎖鏈鉤', '鋼索爪', '束縛鏈', '換位印'],
+  projectile: ['釘槍', '連砲', '狙擊管', '散彈'],
+  aoe: ['塗鴉彈', '大鐵球', '爆竹串', '震撼罐'],
+  dash: ['滑步', '剃刀斬', '漂移步', '側閃'],
+  shield: ['防爆牆', '電音罩', '反彈盾', '鐵殼'],
+  summon: ['發條機', '跟屁砲', '瘋狗隊', '小砲塔'],
+  melee: ['鐵管斬', '大砍刀', '電鋸刃', '破彈斬'],
+  tether: ['鉤爪', '鋼索鏈', '鐵錨鎖', '換位印'],
 };
 
 function pick(arr) {
@@ -136,8 +166,8 @@ export function generateLegalRandomSkill(preferredType, excludedSkills = []) {
   return skill;
 }
 
-export function generateRandomBotBuild(slotIndex = 0) {
-  const name = BOT_NAMES[slotIndex % BOT_NAMES.length];
+export function generateRandomBotBuild(_slotIndex = 0) {
+  const name = pickUniqueBotName();
   const accent = pick(['#FF1E6E', '#FF6B00', '#9B4DFF', '#FF1E6E']);
   const slot0 = generateLegalRandomSkill(pick(['projectile', 'aoe']), []);
   const slot1 = generateLegalRandomSkill(pick(['aoe', 'dash', 'summon']), [slot0]);

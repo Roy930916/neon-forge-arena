@@ -25,11 +25,14 @@ import {
   getComicPatterns,
 } from './comicFx.js';
 import { audio } from './audio.js';
+import { GAME_CONFIG } from './config.js';
+import { iconHtml } from './icons.js';
 
 export class TitleScreenController {
-  constructor(onEnterWorkshop, onOpenAvatar) {
+  constructor(onEnterWorkshop, onOpenAvatar, onOpenSettings) {
     this.onEnterWorkshop = onEnterWorkshop;
     this.onOpenAvatar = onOpenAvatar;
+    this.onOpenSettings = onOpenSettings;
     this.root = document.getElementById('title-screen');
     this.canvas = document.getElementById('title-bg-canvas');
     this.ctx = this.canvas.getContext('2d');
@@ -37,6 +40,7 @@ export class TitleScreenController {
     this.btnAvatar = document.getElementById('btn-title-avatar');
     this.btnBgm = document.getElementById('btn-title-bgm');
     this.btnSound = document.getElementById('btn-title-sound');
+    this.btnSettings = document.getElementById('btn-title-settings');
     this.workshopBgmBtn = document.getElementById('btn-bgm');
     this.workshopSoundBtn = document.getElementById('btn-sound');
 
@@ -141,6 +145,11 @@ export class TitleScreenController {
       if (on) audio.playUiClick();
     });
 
+    this.btnSettings?.addEventListener('click', () => {
+      audio.playUiClick();
+      this.onOpenSettings?.();
+    });
+
     window.addEventListener('keydown', (e) => {
       if (!this.visible) return;
       if (e.code === 'Enter') {
@@ -151,20 +160,22 @@ export class TitleScreenController {
   }
 
   syncSoundButton() {
-    const icon = audio.enabled ? '🔊' : '🔇';
-    this.btnSound.textContent = icon;
+    const sfxSvg = iconHtml(audio.enabled ? 'sound' : 'mute', 16);
+    const sfxSvgLg = iconHtml(audio.enabled ? 'sound' : 'mute', 18);
+    this.btnSound.innerHTML = sfxSvgLg;
     this.btnSound.classList.toggle('muted', !audio.enabled);
     if (this.workshopSoundBtn) {
-      this.workshopSoundBtn.textContent = icon;
+      this.workshopSoundBtn.innerHTML = sfxSvg;
       this.workshopSoundBtn.classList.toggle('muted', !audio.enabled);
     }
-    const bgmIcon = audio.bgmEnabled ? '🎵' : '🔇';
+    const bgmSvg = iconHtml(audio.bgmEnabled ? 'music' : 'mute', 16);
+    const bgmSvgLg = iconHtml(audio.bgmEnabled ? 'music' : 'mute', 18);
     if (this.btnBgm) {
-      this.btnBgm.textContent = bgmIcon;
+      this.btnBgm.innerHTML = bgmSvgLg;
       this.btnBgm.classList.toggle('muted', !audio.bgmEnabled);
     }
     if (this.workshopBgmBtn) {
-      this.workshopBgmBtn.textContent = bgmIcon;
+      this.workshopBgmBtn.innerHTML = bgmSvg;
       this.workshopBgmBtn.classList.toggle('muted', !audio.bgmEnabled);
     }
   }
@@ -435,7 +446,7 @@ export class TitleScreenController {
     const s = this.sim;
     const pats = getComicPatterns(ctx);
 
-    drawComicFloor(ctx, w, h, true);
+    drawComicFloor(ctx, w, h, { gridStep: 64, floorTag: GAME_CONFIG.FLOOR_TAG });
 
     // Subtle halftone paper overlay across background
     ctx.save();

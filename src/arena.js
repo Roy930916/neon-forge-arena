@@ -14,26 +14,31 @@ import {
   drawThrownGrenade,
   evaluateSkill,
   evaluateUltimate,
+  isInsideMeleeShape,
 } from './balance.js';
 import {
   COMIC_PALETTE,
   drawAnimeGrenade,
   drawAnimeMinion,
   drawAnimeProjectile,
+  drawAwakenPillarFx,
   drawComicAirdrop,
+  damageObstacleVisual,
+  drawBattlefieldDecals,
   drawComicBarrel,
   drawComicBeam,
   drawComicBoostPad,
   drawComicChromaticGhost,
+  drawComicCrossSlash,
   drawComicCrosshair,
   drawComicDashTrail,
+  drawComicDeflectStar,
   drawComicFighterAura,
   drawComicFloatText,
   drawComicFloor,
   drawComicHalftoneTelegraph,
   drawComicHazardZone,
   drawComicIaidoMarks,
-  drawComicImpactFrame,
   drawComicInstantTp,
   drawComicLineTelegraph,
   drawComicMuzzleFlash,
@@ -54,11 +59,58 @@ import {
   drawCursorCdReject,
   drawFinishCamOverlay,
   drawFreezeComicBackdrop,
+  drawPlayerComboHud,
+  drawSkillGhostPreview,
+  drawTimeFreezeBrackets,
+  drawUltimateGhostPreview,
   getComicPatterns,
+  spawnBlastCrater,
+  spawnDashSkids,
+  spawnPaintSplat,
+  spawnShellCasings,
+  spawnWaterPuddle,
+  spawnWhirlwindScratch,
+  updateBattlefieldDecals,
 } from './comicFx.js';
+import {
+  applyBulletChopReward,
+  beginMeleeHold,
+  computeSweetspotMultiplier,
+  executeMeleeStrike,
+  grantSantoryuHaki,
+  releaseMeleeHold,
+  stepMeleeState,
+} from './meleeSystem.js';
+import {
+  detonateClockworkBot,
+  stepClockworkMinion,
+  stepMadDogMinion,
+} from './summonSpecial.js';
+import {
+  applyCameraKick,
+  applyMeleeMotion,
+  applyTetherCastMotion,
+  applyWeaponRecoil,
+  getShieldPopScale,
+  startDashMotion,
+  stepActorMotion,
+  stepCameraKick,
+  triggerShieldHitFlash,
+  triggerShieldPop,
+} from './motion.js';
+import { KILL_QUIPS, RESULT_QUIPS_LOSE, RESULT_QUIPS_WIN } from './config.js';
+import { iconHtml } from './icons.js';
+import { getScreenShakeScale } from './settings.js';
+import { resolveChromaColor } from './chroma.js';
+import { recordCombatTelemetry } from './telemetry.js';
 import { drawThemedMapBackdrop, drawThemedObstacle } from './mapArt.js';
 import {
+  drawHakiPips,
+  drawMeleeChargeOverlay,
+  drawMeleeClashFx,
   drawMeleeSlashFx,
+  drawOdmZipFx,
+  drawShadowBindHitFx,
   drawSoulBindLink,
   drawSwapClapFx,
   drawSwordWaveProjectile,
@@ -75,8 +127,9 @@ import {
 } from './ultimates.js';
 import { TouchControlsController } from './touchControls.js';
 import { computePerkModifiers, getPerkDef, rollThreePerks } from './perks.js';
+import { buildBossFighterLoadout, markBossDefeated } from './bosses.js';
 import { WORLD_H, WORLD_W, getMapConfig } from './maps.js';
-import { getSelectedKoWord, getSelectedOutlineColor, recordMatchResult } from './profile.js';
+import { getSelectedKoWord, getSelectedOutlineColor, loadProfile, recordMatchResult } from './profile.js';
 import { drawAvatar, drawAvatarFighter, loadPlayerAvatar, sanitizeAvatar } from './avatar.js';
 import { generateRandomBotBuild, updateBotAI } from './bot.js';
 import { audio } from './audio.js';
@@ -171,6 +224,7 @@ export class ArenaEngine {
     this.state = null;
     this.lastMatchConfig = null;
     this.touchMove = { x: 0, y: 0 };
+    this.touchAimPreview = null;
 
     this.touchControls = new TouchControlsController({
       onMove: (mx, my) => {
@@ -180,11 +234,17 @@ export class ArenaEngine {
       onAimAngle: (ang, ratio) => {
         const p = this.state?.player;
         if (!p) return;
-        const distPx = 110 + ratio * 220;
+        const distPx = 90 + ratio * 290;
         const wx = p.x + Math.cos(ang) * distPx;
         const wy = p.y + Math.sin(ang) * distPx;
         this.mouseScreen.x = wx - this.state.camera.x + this.canvas.width / 2;
         this.mouseScreen.y = wy - this.state.camera.y + this.canvas.height / 2;
+      },
+      onAimPreview: (info) => {
+        this.touchAimPreview = info;
+      },
+      onAimEnd: () => {
+        this.touchAimPreview = null;
       },
       onAutoAim: () => {
         const st = this.state;
@@ -230,7 +290,8 @@ export class ArenaEngine {
       if (e.code === 'Escape') this.exitToWorkshop();
       else if (e.code === 'Space') {
         e.preventDefault();
-        this.castPlayerSlot(2);
+        if (e.repeat) return;
+        this.pressPlayerSlot(2);
       } else if (e.code === 'KeyQ') {
         e.preventDefault();
         this.castPlayerUltimate();
@@ -241,7 +302,10 @@ export class ArenaEngine {
       if (this.running) this.castPlayerUltimate();
     });
 
-    window.addEventListener('keyup', (e) => this.keys.delete(e.code));
+    window.addEventListener('keyup', (e) => {
+      this.keys.delete(e.code);
+      if (e.code === 'Space') this.releasePlayerSlot(2);
+    });
 
     this.canvas.addEventListener('mousemove', (e) => {
       const rect = this.canvas.getBoundingClientRect();
@@ -257,16 +321,22 @@ export class ArenaEngine {
       this.mouseScreen.y = ((e.clientY - rect.top) / rect.height) * this.canvas.height;
       if (e.button === 0) {
         this.mouseButtons.left = true;
-        this.castPlayerSlot(0);
+        this.pressPlayerSlot(0);
       } else if (e.button === 2) {
         this.mouseButtons.right = true;
-        this.castPlayerSlot(1);
+        this.pressPlayerSlot(1);
       }
     });
 
     window.addEventListener('mouseup', (e) => {
-      if (e.button === 0) this.mouseButtons.left = false;
-      if (e.button === 2) this.mouseButtons.right = false;
+      if (e.button === 0) {
+        this.mouseButtons.left = false;
+        this.releasePlayerSlot(0);
+      }
+      if (e.button === 2) {
+        this.mouseButtons.right = false;
+        this.releasePlayerSlot(1);
+      }
     });
 
     this.canvas.addEventListener('contextmenu', (e) => e.preventDefault());
@@ -306,7 +376,7 @@ export class ArenaEngine {
       this.exitToWorkshop();
     });
 
-    // 📋 偷學對手配點: loads opponent's validated build straight into Workshop!
+    // Steal opponent's validated build straight into Workshop!
     this.hud.btnStealBuild.addEventListener('click', () => {
       if (!this.lastRivalBuild) return;
       audio.playUiClick();
@@ -319,19 +389,23 @@ export class ArenaEngine {
   }
 
   triggerComicImpact(amount, angle = 0, isKill = false) {
+    // Zero global time-freeze / hitstop / full-screen flash: keep locked 60 FPS fluid combat!
     const st = this.state;
     if (!st) return;
     if (isKill || amount >= 42) {
-      if (!this.isOnline) {
-        st.hitstopTimer = Math.max(st.hitstopTimer, isKill ? 0.045 : 0.034);
-      }
-      st.shakeDirX = Math.cos(angle) * 8;
-      st.shakeDirY = Math.sin(angle) * 8;
-      if (st.impactCooldown <= 0) {
-        st.impactFrameTimer = 0.034;
-        st.impactCooldown = 0.45;
-      }
+      st.shakeDirX = Math.cos(angle) * (isKill ? 3.2 : 1.8);
+      st.shakeDirY = Math.sin(angle) * (isKill ? 3.2 : 1.8);
     }
+  }
+
+  addPlayerCombo() {
+    const st = this.state;
+    if (!st || !st.playerCombo) return 1;
+    st.playerCombo.count += 1;
+    st.playerCombo.maxCount = Math.max(st.playerCombo.maxCount, st.playerCombo.count);
+    st.playerCombo.timer = st.playerCombo.maxTimer || 3.0;
+    st.playerCombo.pop = 1.0;
+    return st.playerCombo.count;
   }
 
   renderBuildCompareCards(myBuild, rivalBuild, rivalLabel, targetGridEl = null) {
@@ -361,7 +435,7 @@ export class ArenaEngine {
       const ultRow = `
         <div class="compare-skill-item ult-compare-item">
           <div class="compare-skill-top">
-            <span>[Q] ${ultEv.def.icon} ${ultEv.def.name}</span>
+            <span>[Q] ${iconHtml(ultEv.def.icon, 13)} ${ultEv.def.name}</span>
             <span>${ultEv.totalCost}/100</span>
           </div>
           <div class="compare-tags">
@@ -430,7 +504,7 @@ export class ArenaEngine {
         if (ev.kind === 'proj_fire') audio.playProjectile(ev.heavy || 0.4);
         else if (ev.kind === 'beam') {
           audio.playBeamFire();
-          st.shake = Math.min(14, st.shake + 6);
+          st.shake = Math.min(5, st.shake + (ev.ownerId === this.onlineMyId ? 2.5 : 1.4));
           st.effects.push({ kind: 'beam', fxStyle: ev.fxStyle || '', sx: ev.sx, sy: ev.sy, ex: ev.ex, ey: ev.ey, width: ev.width, color: ev.color, life: 0.38, maxLife: 0.38 });
           if (ev.fxStyle === 'kame_beam') {
             st.floatTexts.push({ x: ev.sx, y: ev.sy - 40, text: 'KAMEHAME!!', bg: COMIC_PALETTE.cyan, size: 15, isComicPop: true, tilt: -0.08, life: 0.75, maxLife: 0.75 });
@@ -440,11 +514,11 @@ export class ArenaEngine {
         } else if (ev.kind === 'ult_cutin') {
           audio.playUltCutIn();
           const av = this.onlineAvatarMap?.get(ev.casterId) || sanitizeAvatar(null);
-          st.ultCutIn = { title: ev.title, color: ev.color, casterName: ev.casterName, avatar: av, timer: 0.65, maxTimer: 0.65 };
-          st.shake = Math.min(16, st.shake + 9);
+          st.ultCutIn = { ultType: ev.ultType || 'kame_beam', title: ev.title, color: ev.color, casterName: ev.casterName, avatar: av, timer: 0.88, maxTimer: 0.88 };
+          st.shake = Math.min(6, st.shake + (ev.casterId === this.onlineMyId ? 3.5 : 2.0));
         } else if (ev.kind === 'ult_meteor_boom') {
           audio.playUltMeteor();
-          st.shake = Math.min(18, st.shake + 14);
+          st.shake = Math.min(6.5, st.shake + (ev.ownerId === this.onlineMyId ? 4 : 2.4));
           st.effects.push({ kind: 'starburst', x: ev.x, y: ev.y, r: ev.r, color: '#FF6B00', seed: 2.3, life: 0.45, maxLife: 0.45 });
           st.scorchMarks.push({ x: ev.x, y: ev.y, r: ev.r * 0.92, seed: 2.3, fxStyle: 'table_flip', life: ev.craterDuration || 3.5, maxLife: ev.craterDuration || 3.5 });
           this.spawnShards(ev.x, ev.y, '#FF6B00', 22, 270);
@@ -474,15 +548,15 @@ export class ArenaEngine {
             st.afterimages.push({ x: ev.sx + (ev.ex - ev.sx) * t, y: ev.sy + (ev.ey - ev.sy) * t, angle: ev.angle, pure: ev.pure, life: 0.28, maxLife: 0.28 });
           }
           if (ev.fxStyle === 'serious_punch') {
-            st.effects.push({ kind: 'serious_punch', sx: ev.sx, sy: ev.sy, ex: ev.ex, ey: ev.ey, color: ev.color, life: 0.38, maxLife: 0.38 });
-            st.shake = Math.min(16, st.shake + 9);
-            st.floatTexts.push({ x: ev.ex, y: ev.ey - 42, text: '認真一拳!!', bg: '#FF3B30', size: 16, isComicPop: true, tilt: -0.1, life: 0.75, maxLife: 0.75 });
+            st.effects.push({ kind: 'serious_punch', sx: ev.sx, sy: ev.sy, ex: ev.ex, ey: ev.ey, angle: ev.angle, length: ev.length, coneHalfAngle: ev.coneHalfAngle, color: ev.color, life: ev.coneHalfAngle ? 0.56 : 0.38, maxLife: ev.coneHalfAngle ? 0.56 : 0.38 });
+            st.shake = Math.min(6.5, st.shake + (ev.ownerId === this.onlineMyId ? 4 : 2.2));
+            st.floatTexts.push({ x: ev.ex, y: ev.ey - 42, text: ev.coneHalfAngle ? '必殺・認真一拳!!' : '認真一拳!!', bg: '#FF3B30', size: ev.coneHalfAngle ? 20 : 16, isComicPop: true, tilt: -0.1, life: 0.85, maxLife: 0.85 });
           } else if (ev.fxStyle === 'thunder_iaido') {
             st.effects.push({ kind: 'thunder_dash', sx: ev.sx, sy: ev.sy, ex: ev.ex, ey: ev.ey, color: ev.color, life: 0.34, maxLife: 0.34 });
           } else if (ev.fxStyle === 'instant_tp') {
             st.effects.push({ kind: 'instant_tp', sx: ev.sx, sy: ev.sy, ex: ev.ex, ey: ev.ey, color: ev.color, life: 0.3, maxLife: 0.3 });
           } else {
-            st.effects.push({ kind: 'dash', sx: ev.sx, sy: ev.sy, ex: ev.ex, ey: ev.ey, width: ev.width, color: ev.color, pure: ev.pure, life: 0.28, maxLife: 0.28 });
+            st.effects.push({ kind: 'dash', sx: ev.sx, sy: ev.sy, ex: ev.ex, ey: ev.ey, width: ev.width, color: ev.color, fxStyle: ev.fxStyle || '', pure: ev.pure, life: 0.28, maxLife: 0.28 });
           }
         } else if (ev.kind === 'parry') {
           audio.playParry();
@@ -499,19 +573,21 @@ export class ArenaEngine {
           st.floatTexts.push({ x: ev.x, y: ev.y - 38, text: 'AIRDROP! +55HP', bg: COMIC_PALETTE.yellow, size: 14, isComicPop: true, tilt: -0.08, life: 0.85, maxLife: 0.85 });
         } else if (ev.kind === 'barrel_boom') {
           audio.playBarrelBoom();
-          st.shake = Math.min(18, st.shake + 11);
+          st.shake = Math.min(5.5, st.shake + (ev.ownerId === this.onlineMyId ? 3 : 1.8));
           const seed = Math.random() * 6;
           st.effects.push({ kind: 'starburst', x: ev.x, y: ev.y, r: ev.r || 105, color: '#FF3B30', seed, life: 0.42, maxLife: 0.42 });
           st.scorchMarks.push({ x: ev.x, y: ev.y, r: 90, seed, life: 3.0, maxLife: 3.0 });
+          spawnBlastCrater(st.decals, ev.x, ev.y, ev.r || 105, '#FF3B30');
           this.spawnShards(ev.x, ev.y, '#FF3B30', 16, 250);
           st.floatTexts.push({ x: ev.x, y: ev.y - 26, text: 'BOOM!', bg: COMIC_PALETTE.yellow, size: 16, isComicPop: true, tilt: -0.08, life: 0.72, maxLife: 0.72 });
         } else if (ev.kind === 'ring') {
           const seed = Math.random() * 6;
           if (ev.sound === 'grenade_boom') {
             audio.playAoeBlast(ev.r / 130);
-            st.shake = Math.min(14, st.shake + 6);
+            st.shake = Math.min(5.5, st.shake + (ev.ownerId === this.onlineMyId ? 2.2 : 1.3));
             st.effects.push({ kind: 'starburst', x: ev.x, y: ev.y, r: ev.r, color: ev.color, seed, life: 0.34, maxLife: 0.34 });
             st.scorchMarks.push({ x: ev.x, y: ev.y, r: ev.r * 0.85, seed, fxStyle: ev.fxStyle || '', life: 2.6, maxLife: 2.6 });
+            spawnBlastCrater(st.decals, ev.x, ev.y, ev.r, ev.color);
           } else {
             if (ev.sound === 'shield') audio.playShieldUp();
             else if (ev.sound === 'summon') audio.playSummon();
@@ -520,8 +596,10 @@ export class ArenaEngine {
           this.spawnShards(ev.x, ev.y, ev.color, 12, 200);
         } else if (ev.kind === 'hit') {
           audio.playHit(ev.amount || 20);
-          st.shake = Math.min(12, st.shake + 3);
-          this.triggerComicImpact(ev.amount || 0, 0, false);
+          if ((ev.amount || 0) >= 42) {
+            st.shake = Math.min(5, st.shake + (ev.attackerId === this.onlineMyId ? 1.8 : 1.2));
+            this.triggerComicImpact(ev.amount || 0, 0, false);
+          }
           st.floatTexts.push({
             x: ev.x + (Math.random() - 0.5) * 20,
             y: ev.y - 26,
@@ -540,30 +618,35 @@ export class ArenaEngine {
         } else if (ev.kind === 'respawn') {
           audio.playShieldUp();
           st.effects.push({ kind: 'shield_wave', x: ev.x, y: ev.y, r: 58, color: COMIC_PALETTE.lime, life: 0.36, maxLife: 0.36 });
-          st.floatTexts.push({ x: ev.x, y: ev.y - 36, text: '⚡ RESPAWN!', bg: COMIC_PALETTE.lime, size: 14, isComicPop: true, tilt: -0.06, life: 0.8, maxLife: 0.8 });
+          st.floatTexts.push({ x: ev.x, y: ev.y - 36, text: 'RESPAWN!', bg: COMIC_PALETTE.lime, size: 14, isComicPop: true, tilt: -0.06, life: 0.8, maxLife: 0.8 });
         } else if (ev.kind === 'melee_slash') {
           audio.playMeleeSlash(ev.heavy || 0.5);
-          st.effects.push({ kind: 'melee_slash', x: ev.x, y: ev.y, angle: ev.angle, radius: ev.radius, arc: ev.arc, color: ev.color, fxStyle: ev.fxStyle || '', whirlwind: Boolean(ev.whirlwind), flipDir: ev.flipDir || 1, life: 0.26, maxLife: 0.26 });
+          st.effects.push({ kind: 'melee_slash', x: ev.x, y: ev.y, angle: ev.angle, radius: ev.radius, arc: ev.arc, meleeShape: ev.meleeShape || 'cone', color: ev.color, fxStyle: ev.fxStyle || '', whirlwind: Boolean(ev.whirlwind), flipDir: ev.flipDir || 1, life: 0.26, maxLife: 0.26 });
         } else if (ev.kind === 'melee_deflect') {
           audio.playMeleeDeflect();
           this.spawnShards(ev.x, ev.y, COMIC_PALETTE.yellow, 10, 210);
-          st.floatTexts.push({ x: ev.x, y: ev.y - 26, text: ev.reflected ? '⚔ 彈反!!' : '⚔ 斬彈!', bg: ev.reflected ? COMIC_PALETTE.cyan : COMIC_PALETTE.yellow, size: 14, isComicPop: true, tilt: -0.1, life: 0.65, maxLife: 0.65 });
+          st.floatTexts.push({ x: ev.x, y: ev.y - 26, text: ev.reflected ? '彈反!!' : '斬彈!', bg: ev.reflected ? COMIC_PALETTE.cyan : COMIC_PALETTE.yellow, size: 14, isComicPop: true, tilt: -0.1, life: 0.65, maxLife: 0.65 });
         } else if (ev.kind === 'chain_fire') {
           audio.playChainFire();
         } else if (ev.kind === 'chain_latch') {
           audio.playChainLatch();
-          st.floatTexts.push({ x: ev.x, y: ev.y - 36, text: ev.label || '⛓ HOOKED!!', bg: COMIC_PALETTE.yellow, size: 15, isComicPop: true, tilt: -0.08, life: 0.75, maxLife: 0.75 });
+          if (ev.fxStyle === 'odm_grapple' && ev.sx != null) {
+            st.effects.push({ kind: 'odm_zip', sx: ev.sx, sy: ev.sy, ex: ev.x, ey: ev.y, life: 0.36, maxLife: 0.36 });
+          } else if (ev.fxStyle === 'shadow_bind' && ev.sx != null) {
+            st.effects.push({ kind: 'shadow_bind_hit', sx: ev.sx, sy: ev.sy, ex: ev.x, ey: ev.y, life: 0.48, maxLife: 0.48 });
+          }
+          st.floatTexts.push({ x: ev.x, y: ev.y - 36, text: (ev.label || 'HOOKED!!').replace(/[^\u4e00-\u9fffA-Za-z0-9!+\s]/g, '').trim() || 'HOOKED!!', bg: COMIC_PALETTE.yellow, size: 15, isComicPop: true, tilt: -0.08, life: 0.78, maxLife: 0.78 });
         } else if (ev.kind === 'swap_clap') {
           audio.playClapSwap();
-          st.effects.push({ kind: 'swap_clap', sx: ev.sx, sy: ev.sy, ex: ev.ex, ey: ev.ey, color: ev.color || '#9B4DFF', life: 0.36, maxLife: 0.36 });
-          st.floatTexts.push({ x: ev.ex, y: ev.ey - 40, text: '👏 不義遊戲!!', bg: '#9B4DFF', size: 16, isComicPop: true, tilt: -0.08, life: 0.85, maxLife: 0.85 });
+          st.effects.push({ kind: 'swap_clap', sx: ev.sx, sy: ev.sy, ex: ev.ex, ey: ev.ey, color: ev.color || '#9B4DFF', life: 0.44, maxLife: 0.44 });
+          st.floatTexts.push({ x: ev.ex, y: ev.ey - 40, text: 'CLAP!! 不義遊戲!!', bg: '#9B4DFF', size: 16, isComicPop: true, tilt: -0.08, life: 0.88, maxLife: 0.88 });
         } else if (ev.kind === 'chain_snap') {
           audio.playChainSnap();
           this.spawnShards(ev.x, ev.y, '#FF1E6E', 16, 230);
-          st.floatTexts.push({ x: ev.x, y: ev.y - 40, text: '⛓ 斷鏈爆裂 +38!!', bg: '#FF1E6E', size: 15, isComicPop: true, tilt: -0.08, life: 0.85, maxLife: 0.85 });
+          st.floatTexts.push({ x: ev.x, y: ev.y - 40, text: '斷鏈爆裂 +38!!', bg: '#FF1E6E', size: 15, isComicPop: true, tilt: -0.08, life: 0.85, maxLife: 0.85 });
         } else if (ev.kind === 'kill') {
           audio.playKill();
-          st.shake = Math.min(16, st.shake + 10);
+          st.shake = Math.min(6, st.shake + (ev.killerId === this.onlineMyId ? 3.5 : 2.0));
           this.triggerComicImpact(90, 0, true);
           this.spawnShards(ev.x, ev.y, COMIC_PALETTE.yellow, 24, 280);
           st.effects.push({ kind: 'starburst', x: ev.x, y: ev.y, r: 66, color: ev.color, seed: 2, life: 0.44, maxLife: 0.44 });
@@ -583,7 +666,7 @@ export class ArenaEngine {
       else audio.playDefeat();
 
       this.hud.btnRematch.disabled = false;
-      this.hud.btnRematch.textContent = '再來一場 ▶';
+      this.hud.btnRematch.innerHTML = `再來一場 ${iconHtml('play', 14)}`;
       this.hud.resultTag.textContent = victory ? 'K.O. VICTORY!' : 'WRECKED!';
       this.hud.resultTag.classList.toggle('defeat', !victory);
       this.hud.resultSubtitle.textContent = `好友房 #${this.onlineRoomCode}（伺服器權威判定）`;
@@ -710,6 +793,7 @@ export class ArenaEngine {
       minions: [],
       effects: [],
       scorchMarks: [],
+      decals: [],
       muzzleFlashes: [],
       afterimages: [],
       particles: [],
@@ -721,9 +805,7 @@ export class ArenaEngine {
       shake: 0,
       shakeDirX: 0,
       shakeDirY: 0,
-      hitstopTimer: 0,
-      impactFrameTimer: 0,
-      impactCooldown: 0,
+      playerCombo: { count: 0, maxCount: 0, timer: 0, maxTimer: 3.0, pop: 0 },
     };
 
     this.hud.vsWrap.classList.toggle('hidden', !isOnlineDuel);
@@ -798,6 +880,7 @@ export class ArenaEngine {
       shieldTimer: perkMods.startShield > 0 ? 99 : 0,
       shieldModifier: 'none',
       shieldFxStyle: '',
+      shieldChroma: null,
       dodgeInvuln: 0,
       spawnInvuln: 0,
       respawnTimer: 0,
@@ -812,6 +895,8 @@ export class ArenaEngine {
       kills: 0,
       combos: 0,
       damageDealt: 0,
+      lastCastSlot: 0,
+      skillStats: [0, 1, 2].map(() => ({ damage: 0, maxHit: 0, kills: 0 })),
       zoneTickAccum: 0,
       aiTimer: 0,
       aiStrafeDir: 1,
@@ -832,8 +917,9 @@ export class ArenaEngine {
     const opts = {
       mapId: options?.mapId || 'arena',
       aiDifficulty: options?.aiDifficulty || 'standard',
-      bo3: mode === '1v1' && Boolean(options?.bo3),
-      objective: options?.objective === 'koth' ? 'koth' : 'deathmatch',
+      bo3: mode === '1v1' && !options?.boss && Boolean(options?.bo3),
+      objective: options?.boss ? 'deathmatch' : options?.objective === 'koth' ? 'koth' : 'deathmatch',
+      boss: options?.boss || null,
     };
     this.lastMatchConfig = { playerBuild: cloneBuild(playerBuild), mode, options: opts };
     this.lastPlayerBuild = cloneBuild(playerBuild);
@@ -901,15 +987,28 @@ export class ArenaEngine {
     fighters.push(player);
 
     for (let i = 1; i < totalCount; i++) {
-      const botBuild = this.bo3 && i === 1 ? cloneBuild(this.bo3.rivalBuild) : generateRandomBotBuild(i - 1);
+      let botBuild;
+      if (opts.boss && i === 1) {
+        botBuild = buildBossFighterLoadout(opts.boss);
+      } else {
+        botBuild = this.bo3 && i === 1 ? cloneBuild(this.bo3.rivalBuild) : generateRandomBotBuild(i - 1);
+      }
       const botPerks = this.bo3 && i === 1 ? this.bo3.p2Perks || [] : [];
-      fighters.push(this.createFighter(`bot-${i}`, botBuild, spawnPoints[i].x, spawnPoints[i].y, false, botPerks));
+      const botFighter = this.createFighter(`bot-${i}`, botBuild, spawnPoints[i].x, spawnPoints[i].y, false, botPerks);
+      if (opts.boss && i === 1) {
+        botFighter.maxHp = opts.boss.bossHp;
+        botFighter.hp = opts.boss.bossHp;
+        botFighter.isBoss = true;
+      }
+      fighters.push(botFighter);
     }
     this.lastRivalBuild = fighters[1]?.build || null;
 
     const startRadius = Math.hypot(WORLD_W / 2, WORLD_H / 2) + 40;
     this.state = {
       mode,
+      bossDef: opts.boss || null,
+      playerCombo: { count: 0, maxCount: 0, timer: 0, maxTimer: 3.0, pop: 0 },
       mapId: mapCfg.id,
       mapName: mapCfg.name,
       aiDifficulty: opts.aiDifficulty,
@@ -962,6 +1061,7 @@ export class ArenaEngine {
       minions: [],
       effects: [],
       scorchMarks: [],
+      decals: [],
       muzzleFlashes: [],
       afterimages: [],
       particles: [],
@@ -1015,7 +1115,7 @@ export class ArenaEngine {
     renderHudPerks(this.hud.vsP1Perks, this.bo3?.p1Perks || []);
     renderHudPerks(this.hud.vsP2Perks, this.bo3?.p2Perks || []);
     const modeTitles = { '3p': '3人亂鬥', '4p': '4人亂鬥', ffa: '6人亂鬥' };
-    const objTag = opts.objective === 'koth' ? ' · 🏁熱區搶點' : '';
+    const objTag = opts.objective === 'koth' ? ' · 熱區搶點' : '';
     this.hud.modeLabel.textContent = `${modeTitles[mode] || '多人亂鬥'} · ${mapCfg.name}${objTag}`;
     this.hud.playerName.textContent = player.name;
     audio.setBgmMode('battle');
@@ -1047,6 +1147,196 @@ export class ArenaEngine {
       x: cam.x - this.canvas.width / 2 + sx,
       y: cam.y - this.canvas.height / 2 + sy,
     };
+  }
+
+  getArenaMeleeHooks(fighter) {
+    const st = this.state;
+    const pm = fighter.perkMods || {};
+    return {
+      sizeMul: pm.sizeMul || 1,
+      projSpeedMul: pm.projSpeedMul || 1,
+      isAudible: () => fighter.isPlayer || this.isNearPlayer(fighter.x, fighter.y, 850),
+      computeLungeTarget: (sx, sy, angle, dist) => {
+        const steps = 8;
+        let ex = sx;
+        let ey = sy;
+        for (let k = 1; k <= steps; k++) {
+          const nx = clamp(ex + Math.cos(angle) * (dist / steps), fighter.radius + 14, WORLD_W - fighter.radius - 14);
+          const ny = clamp(ey + Math.sin(angle) * (dist / steps), fighter.radius + 14, WORLD_H - fighter.radius - 14);
+          if (this.collidesAnyObstacle(nx, ny, fighter.radius)) break;
+          ex = nx;
+          ey = ny;
+        }
+        return { x: ex, y: ey };
+      },
+      onPushSlashFx: (ef) => st.effects.push(ef),
+      onSpawnWhirlScratch: (x, y, r) => spawnWhirlwindScratch(st.decals, x, y, r),
+      onSpawnWaterPuddle: (x, y, r) => spawnWaterPuddle(st.decals, x, y, r),
+      onSpawnSparks: (x, y, col, n) => this.spawnShards(x, y, col, n, 185),
+      onFloatText: (x, y, text, bg, size) => st.floatTexts.push({ x, y, text, bg, size, isComicPop: true, tilt: -0.08, life: 0.72, maxLife: 0.72 }),
+      onConsumeCooldown: (slot, ev, forceFullCd) => {
+        const s = ev.skill;
+        const fullCd = (s.cooldown + ev.windupSec) * 1.18 * (pm.cdMul || 1);
+        if (forceFullCd || s.fxStyle === 'chainsaw') {
+          fighter.charges[slot] = 0;
+          fighter.comboTimers[slot] = 0;
+          fighter.cooldowns[slot] = fullCd;
+          fighter.maxCooldowns[slot] = fullCd;
+          return;
+        }
+        fighter.charges[slot] = Math.max(0, (fighter.charges[slot] || 1) - 1);
+        fighter.segDelays[slot] = 0.14;
+        if (fighter.charges[slot] > 0) fighter.comboTimers[slot] = 2.4;
+        else {
+          fighter.comboTimers[slot] = 0;
+          fighter.cooldowns[slot] = fullCd;
+          fighter.maxCooldowns[slot] = fullCd;
+        }
+      },
+      onSpawnSwordWave: (wave) => {
+        st.projectiles.push({
+          ...wave,
+          ownerId: fighter.id,
+          owner: fighter,
+          visualModel: 'blade',
+          customPolygon: null,
+          modifier: 'pierce',
+          isSwordWave: true,
+          bouncesLeft: pm.extraBounces || 0,
+          hitIds: new Set(),
+          sourceType: 'projectile',
+        });
+      },
+      onStrikeArea: (hit) => {
+        const { slot, ev, angle, radius, arc, shape, whirlwind, damage, knockback, comboStage, isCharged, isPipe, skipSweetspot } = hit;
+        const s = ev.skill;
+        const inCone = (tx, ty, tr) => isInsideMeleeShape(fighter.x, fighter.y, angle, radius, arc, shape, whirlwind, tx, ty, tr);
+
+        // 1. Just-Parry Bullet Chop (-40% CD + +8% Q Ult!)
+        let chopped = 0;
+        for (let pi = st.projectiles.length - 1; pi >= 0; pi--) {
+          const pr = st.projectiles[pi];
+          if (pr.ownerId === fighter.id) continue;
+          if (inCone(pr.x, pr.y, pr.radius + 8)) {
+            chopped++;
+            st.effects.push({ kind: 'deflect_star', x: pr.x, y: pr.y, size: 24, color: s.modifier === 'deflect' ? COMIC_PALETTE.cyan : COMIC_PALETTE.yellow, life: 0.22, maxLife: 0.22 });
+            if (s.modifier === 'deflect') {
+              pr.ownerId = fighter.id;
+              pr.owner = fighter;
+              pr.vx = -pr.vx * 1.4;
+              pr.vy = -pr.vy * 1.4;
+              pr.angle = Math.atan2(pr.vy, pr.vx);
+              pr.color = COMIC_PALETTE.cyan;
+              pr.life = Math.max(pr.life, 0.9);
+              pr.hitIds?.clear();
+              this.spawnShards(pr.x, pr.y, COMIC_PALETTE.cyan, 10, 210);
+            } else {
+              this.spawnShards(pr.x, pr.y, COMIC_PALETTE.yellow, 8, 190);
+              st.projectiles.splice(pi, 1);
+            }
+          }
+        }
+        if (chopped > 0) {
+          if (fighter.isPlayer || this.isNearPlayer(fighter.x, fighter.y, 850)) audio.playMeleeDeflect();
+          applyBulletChopReward(fighter, slot, { onFloatText: (x, y, t, bg, sz) => st.floatTexts.push({ x, y, text: t, bg, size: sz, isComicPop: true, tilt: -0.08, life: 0.65, maxLife: 0.65 }) });
+          grantSantoryuHaki(fighter, s.fxStyle, { isAudible: () => fighter.isPlayer, onFloatText: (x, y, t, bg, sz) => st.floatTexts.push({ x, y, text: t, bg, size: sz, isComicPop: true, tilt: -0.08, life: 0.7, maxLife: 0.7 }) });
+        }
+
+        // 2. Fighter Hits + Melee-vs-Melee CLASH!! + Sweetspot Tip Crit + Anti-Shield Pipe BONK!
+        for (const target of st.fighters) {
+          if (!target.alive || target.id === fighter.id) continue;
+          if (!inCone(target.x, target.y, target.radius)) continue;
+
+          // Check Melee CLASH!! (both fighters actively swinging into each other!)
+          if (target.activeMeleeWindow && Math.hypot(target.x - fighter.x, target.y - fighter.y) <= radius + target.activeMeleeWindow.radius * 0.75) {
+            target.activeMeleeWindow = null;
+            fighter.activeMeleeWindow = null;
+            const mx = (fighter.x + target.x) * 0.5;
+            const my = (fighter.y + target.y) * 0.5;
+            const sepA = Math.atan2(target.y - fighter.y, target.x - fighter.x);
+            if (fighter.isPlayer || target.isPlayer || this.isNearPlayer(mx, my, 850)) audio.playMeleeClash();
+            st.effects.push({ kind: 'melee_clash', x: mx, y: my, life: 0.34, maxLife: 0.34 });
+            this.spawnShards(mx, my, '#FFE600', 14, 240);
+            st.floatTexts.push({ x: mx, y: my - 38, text: 'CLASH!!', bg: '#FFE600', size: 17, isComicPop: true, tilt: -0.1, life: 0.72, maxLife: 0.72 });
+            fighter.kbVx -= Math.cos(sepA) * 190;
+            fighter.kbVy -= Math.sin(sepA) * 190;
+            target.kbVx += Math.cos(sepA) * 190;
+            target.kbVy += Math.sin(sepA) * 190;
+            if (fighter.isPlayer || target.isPlayer) applyCameraKick(st, sepA, 5.0);
+            continue;
+          }
+
+          const hitA = Math.atan2(target.y - fighter.y, target.x - fighter.x);
+          const sweet = skipSweetspot ? { mul: 1, isCrit: false } : computeSweetspotMultiplier(fighter.x, fighter.y, target.x, target.y, radius, shape);
+          let finalDmg = Math.round(damage * sweet.mul);
+          if (sweet.isCrit) {
+            if (fighter.isPlayer || target.isPlayer) audio.playTipCrit();
+            this.spawnShards(target.x, target.y, '#FFFFFF', 10, 210);
+            st.floatTexts.push({ x: target.x + 12, y: target.y - 44, text: 'CRIT!! 1.3×', bg: COMIC_PALETTE.yellow, size: 14, isComicPop: true, tilt: -0.1, life: 0.68, maxLife: 0.68 });
+          }
+          // Charged Heavy Cleave shatters shields; Street Pipe deals 1.8x anti-shield damage!
+          if (target.shieldHp > 0 && isCharged) {
+            target.shieldHp = 0;
+            target.shieldTimer = 0;
+            st.floatTexts.push({ x: target.x, y: target.y - 50, text: '破盾!!', bg: '#FF1E6E', size: 15, isComicPop: true, tilt: -0.1, life: 0.72, maxLife: 0.72 });
+          } else if (target.shieldHp > 0 && isPipe) {
+            finalDmg = Math.round(finalDmg * 1.8);
+          }
+          // Stage 2 inward pull-in
+          if (comboStage === 2 && !whirlwind) {
+            target.kbVx -= Math.cos(hitA) * 85;
+            target.kbVy -= Math.sin(hitA) * 85;
+          }
+          // Street Pipe Stage 2 / Charged BONK! 0.35s micro-stun!
+          if (isPipe && (comboStage >= 2 || isCharged)) {
+            target.stunTimer = Math.max(target.stunTimer || 0, 0.35);
+            if (fighter.isPlayer || target.isPlayer) audio.playPipeBonk();
+            st.floatTexts.push({ x: target.x, y: target.y - 48, text: 'BONK! 暈眩', bg: COMIC_PALETTE.yellow, size: 15, isComicPop: true, tilt: -0.12, life: 0.75, maxLife: 0.75 });
+          }
+          if (s.fxStyle === 'water_breath' && comboStage >= 3) {
+            target.slowTimer = Math.max(target.slowTimer || 0, 1.2);
+          }
+          grantSantoryuHaki(fighter, s.fxStyle, { isAudible: () => fighter.isPlayer, onFloatText: (x, y, t, bg, sz) => st.floatTexts.push({ x, y, text: t, bg, size: sz, isComicPop: true, tilt: -0.08, life: 0.7, maxLife: 0.7 }) });
+          this.applyDamage(fighter, target, finalDmg, knockback, hitA, s.color, 'dash');
+        }
+
+        for (const m of st.minions) {
+          if (m.ownerId === fighter.id || m.hp <= 0) continue;
+          if (inCone(m.x, m.y, m.radius)) this.damageMinion(m, damage, s.color);
+        }
+        for (const b of st.barrels || []) {
+          if (!b.alive) continue;
+          if (inCone(b.x, b.y, b.radius)) this.damageBarrel(b, damage, fighter);
+        }
+      },
+    };
+  }
+
+  pressPlayerSlot(slot) {
+    if (!this.state || this.state.matchOver || (this.state.introTimer || 0) > 0) return;
+    const p = this.state.player;
+    if (!p || !p.alive) return;
+    if (!this.isOnline && p.skillEvals?.[slot]?.skill?.type === 'melee') {
+      if ((p.cooldowns?.[slot] || 0) > 0.02) {
+        this.castPlayerSlot(slot); // shows cooldown reject ring
+        return;
+      }
+      if ((p.segDelays?.[slot] || 0) > 0) return;
+      const worldMouse = this.screenToWorld(this.mouseScreen.x, this.mouseScreen.y);
+      const angle = Math.atan2(worldMouse.y - p.y, worldMouse.x - p.x);
+      beginMeleeHold(p, slot, p.skillEvals[slot], angle, this.getArenaMeleeHooks(p));
+      return;
+    }
+    this.castPlayerSlot(slot);
+  }
+
+  releasePlayerSlot(slot) {
+    if (!this.state || this.isOnline) return;
+    const p = this.state.player;
+    if (!p || !p.alive) return;
+    const worldMouse = this.screenToWorld(this.mouseScreen.x, this.mouseScreen.y);
+    const angle = Math.atan2(worldMouse.y - p.y, worldMouse.x - p.x);
+    releaseMeleeHold(p, slot, angle, this.getArenaMeleeHooks(p));
   }
 
   castPlayerSlot(slot) {
@@ -1126,6 +1416,7 @@ export class ArenaEngine {
     const angle = Math.atan2(ty - fighter.y, tx - fighter.x);
     fighter.angle = angle;
     fighter.spawnInvuln = 0;
+    fighter.lastCastSlot = slot;
     const pm = fighter.perkMods || {};
     const fullCd = (s.cooldown + ev.windupSec) * 1.18 * (pm.cdMul || 1) * (s.type === 'dash' ? pm.dashCdMul || 1 : 1);
 
@@ -1139,7 +1430,10 @@ export class ArenaEngine {
       }
     }
 
+    let segStep = 1;
     if (s.type === 'dash' || s.type === 'melee') {
+      const maxSeg = fighter.maxCharges?.[slot] || ev.physics.dashSegments || 1;
+      segStep = Math.max(1, maxSeg - fighter.charges[slot] + 1);
       fighter.charges[slot] = Math.max(0, fighter.charges[slot] - 1);
       fighter.segDelays[slot] = 0.16;
       if (fighter.charges[slot] > 0) fighter.comboTimers[slot] = 2.6;
@@ -1180,11 +1474,13 @@ export class ArenaEngine {
           timer: dur,
           duration: dur,
           color: s.color,
+          chroma: s.chroma,
           visualModel: s.visualModel,
           customPolygon: s.customPolygon,
           modifier: s.modifier || 'none',
           fxStyle: s.fxStyle || '',
           isClusterChild: false,
+          slotIdx: slot,
         });
       }
       return true;
@@ -1192,7 +1488,14 @@ export class ArenaEngine {
 
     if (ev.windupSec > 0) {
       fighter.castLock = Math.min(0.28, ev.windupSec * 0.45);
-      if (fighter.isPlayer) audio.playAoeCharge();
+      if (s.fxStyle === 'serious_punch') {
+        if (fighter.isPlayer || this.isNearPlayer(fighter.x, fighter.y, 750)) audio.playSeriousCharge();
+        this.setFighterExpr(fighter, 'serious', ev.windupSec + 0.12);
+        fighter.chargeVibe = 1.0;
+        applyWeaponRecoil(fighter, angle, 0.7);
+      } else if (fighter.isPlayer) {
+        audio.playAoeCharge();
+      }
 
       let finalTx = tx;
       let finalTy = ty;
@@ -1219,10 +1522,12 @@ export class ArenaEngine {
         timer: ev.windupSec,
         duration: ev.windupSec,
         ev,
+        segStep,
+        fxStyle: s.fxStyle || '',
         color: s.color,
       });
     } else {
-      this.executeSkill(fighter, ev, angle);
+      this.executeSkill(fighter, ev, angle, segStep);
     }
     return true;
   }
@@ -1277,7 +1582,7 @@ export class ArenaEngine {
     });
   }
 
-  executeSkill(fighter, ev, angle) {
+  executeSkill(fighter, ev, angle, segStep = 1) {
     if (!fighter.alive) return;
     const s = ev.skill;
     const st = this.state;
@@ -1288,8 +1593,8 @@ export class ArenaEngine {
     if (s.type === 'projectile') {
       if (s.modifier === 'beam') {
         if (fighter.isPlayer || this.isNearPlayer(fighter.x, fighter.y, 850)) audio.playBeamFire();
-        fighter.squashX = 0.78;
-        fighter.squashY = 1.24;
+        applyWeaponRecoil(fighter, angle, 1.5);
+        if (fighter.isPlayer) applyCameraKick(st, angle + Math.PI, 4.5);
         const beamLen = ev.physics.projRange * 1.25;
         const beamW = Math.max(26, ev.physics.projRadius * 2.2);
         const sx = fighter.x + Math.cos(angle) * (fighter.radius + 8);
@@ -1300,7 +1605,8 @@ export class ArenaEngine {
         if (s.fxStyle === 'kame_beam') {
           st.floatTexts.push({ x: fighter.x, y: fighter.y - 42, text: 'KAMEHAME!!', bg: COMIC_PALETTE.cyan, size: 15, isComicPop: true, tilt: -0.08, life: 0.75, maxLife: 0.75 });
         }
-        if (fighter.isPlayer || this.isNearPlayer(fighter.x, fighter.y, 750)) st.shake = Math.min(14, st.shake + 6);
+        if (fighter.isPlayer) st.shake = Math.min(5, st.shake + 2.5);
+        else if (this.isNearPlayer(fighter.x, fighter.y, 650)) st.shake = Math.min(4, st.shake + 1.4);
         const vx = ex - sx;
         const vy = ey - sy;
         const lenSq = vx * vx + vy * vy || 1;
@@ -1328,8 +1634,9 @@ export class ArenaEngine {
         return;
       }
       if (fighter.isPlayer || this.isNearPlayer(fighter.x, fighter.y, 750)) audio.playProjectile(s.damage / 90);
-      fighter.squashX = 0.85;
-      fighter.squashY = 1.18;
+      applyWeaponRecoil(fighter, angle, s.count >= 3 ? 0.65 : clamp(s.damage / 42, 0.7, 1.85));
+      if (fighter.isPlayer && s.damage >= 44) applyCameraKick(st, angle + Math.PI, 4.0);
+      spawnShellCasings(st.decals, fighter.x, fighter.y, angle, s.count >= 3 ? 2 : 1);
       st.muzzleFlashes.push({
         x: fighter.x + Math.cos(angle) * (fighter.radius + 10),
         y: fighter.y + Math.sin(angle) * (fighter.radius + 10),
@@ -1363,6 +1670,7 @@ export class ArenaEngine {
           customPolygon: s.customPolygon,
           modifier: s.modifier || 'none',
           fxStyle: s.fxStyle || '',
+          chroma: s.chroma,
           sourceType: 'projectile',
           bouncesLeft: (s.modifier === 'ricochet' ? 2 : 0) + (pm.extraBounces || 0),
           hitIds: new Set(),
@@ -1370,20 +1678,41 @@ export class ArenaEngine {
         });
       }
     } else if (s.type === 'dash') {
+      const fx = s.fxStyle || '';
+      const dashCol = s.chroma ? resolveChromaColor(s.chroma, s.color, st.elapsed, 0) : s.color;
       if (fighter.isPlayer || this.isNearPlayer(fighter.x, fighter.y, 750)) {
-        if (s.hasDamage) audio.playDashSlash();
+        if (fx === 'instant_tp') audio.playTeleport(segStep - 1);
+        else if (fx === 'log_bomb') audio.playLogSub();
+        else if (fx === 'thunder_iaido') audio.playThunderDash();
+        else if (fx === 'serious_punch') audio.playSeriousPunch();
+        else if (fx === 'street_drift') audio.playDrift(segStep - 1);
+        else if (s.hasDamage) audio.playDashSlash();
         else audio.playDash();
       }
-      fighter.squashX = 1.4;
-      fighter.squashY = 0.72;
       const sx = fighter.x;
       const sy = fighter.y;
 
       // Dash Modifier: dropBomb leaves a 0.75s timed blast charge (or Ninja Wooden Log Bomb!) at origin
       if (s.modifier === 'dropBomb') {
-        if (s.fxStyle === 'log_bomb') {
+        if (fx === 'log_bomb') {
           st.effects.push({ kind: 'smoke_puff', x: sx, y: sy, life: 0.36, maxLife: 0.36 });
           st.floatTexts.push({ x: sx, y: sy - 30, text: 'POOF!', bg: '#FFFFFF', size: 13, isComicPop: true, tilt: -0.1, life: 0.55, maxLife: 0.55 });
+          for (let l = 0; l < 4; l++) {
+            const la = angle + (Math.random() - 0.5) * 1.1;
+            const lspd = 90 + Math.random() * 140;
+            st.particles.push({
+              x: sx + Math.cos(angle) * (10 + l * 14),
+              y: sy + Math.sin(angle) * (10 + l * 14),
+              vx: Math.cos(la) * lspd,
+              vy: Math.sin(la) * lspd,
+              r: 4.5,
+              rot: Math.random() * 6,
+              vrot: (Math.random() < 0.5 ? 1 : -1) * 16,
+              shape: 'leaf',
+              color: l % 2 === 0 ? '#74C365' : dashCol,
+              life: 0.48,
+            });
+          }
         }
         st.grenades.push({
           ownerId: fighter.id,
@@ -1398,10 +1727,11 @@ export class ArenaEngine {
           timer: 0.75,
           duration: 0.75,
           color: COMIC_PALETTE.pink,
+          chroma: s.chroma,
           visualModel: 'grenade',
           customPolygon: null,
           modifier: 'none',
-          fxStyle: s.fxStyle === 'log_bomb' ? 'log_bomb' : '',
+          fxStyle: fx === 'log_bomb' ? 'log_bomb' : '',
           isClusterChild: true,
         });
       }
@@ -1419,26 +1749,61 @@ export class ArenaEngine {
         ey = ny;
       }
 
-      for (let g = 0; g < 3; g++) {
-        const t = g / 3;
-        st.afterimages.push({ x: sx + (ex - sx) * t, y: sy + (ey - sy) * t, angle, pure: !s.hasDamage, life: 0.28, maxLife: 0.28 });
-      }
+      if (!s.hasDamage) fighter.dodgeInvuln = Math.max(fighter.dodgeInvuln, 0.16);
 
-      fighter.x = ex;
-      fighter.y = ey;
-      if (!s.hasDamage) fighter.dodgeInvuln = Math.max(fighter.dodgeInvuln, 0.14);
-
-      if (s.fxStyle === 'serious_punch') {
-        st.effects.push({ kind: 'serious_punch', sx, sy, ex, ey, color: s.color, life: 0.38, maxLife: 0.38 });
-        if (fighter.isPlayer || this.isNearPlayer(ex, ey, 750)) st.shake = Math.min(16, st.shake + 9);
-        st.floatTexts.push({ x: ex, y: ey - 42, text: '認真一拳!!', bg: '#FF3B30', size: 16, isComicPop: true, tilt: -0.1, life: 0.75, maxLife: 0.75 });
-      } else if (s.fxStyle === 'thunder_iaido') {
-        st.effects.push({ kind: 'thunder_dash', sx, sy, ex, ey, color: s.color, life: 0.34, maxLife: 0.34 });
-      } else if (s.fxStyle === 'instant_tp') {
-        st.effects.push({ kind: 'instant_tp', sx, sy, ex, ey, color: s.color, life: 0.3, maxLife: 0.3 });
-        st.floatTexts.push({ x: ex, y: ey - 32, text: 'SHUN!!', bg: COMIC_PALETTE.yellow, size: 13, isComicPop: true, tilt: -0.08, life: 0.45, maxLife: 0.45 });
+      if (fx === 'instant_tp') {
+        st.afterimages.push({ x: sx, y: sy, angle, pure: true, chroma: s.chroma, segIdx: segStep, life: 0.34, maxLife: 0.34 });
+        startDashMotion(fighter, sx, sy, ex, ey, { instant: true, fxStyle: fx, chroma: s.chroma });
+        if (fighter.isPlayer) applyCameraKick(st, angle, 3.6);
+        st.effects.push({ kind: 'instant_tp', sx, sy, ex, ey, color: s.color, chroma: s.chroma, life: 0.32, maxLife: 0.32 });
+        st.floatTexts.push({ x: ex, y: ey - 32, text: segStep >= 3 ? 'SHUN ×3!!' : 'SHUN!!', bg: COMIC_PALETTE.yellow, size: 13, isComicPop: true, tilt: -0.08, life: 0.45, maxLife: 0.45 });
       } else {
-        st.effects.push({ kind: 'dash', sx, sy, ex, ey, width: s.hasDamage ? ev.physics.dashWidth : 10, color: s.color, pure: !s.hasDamage, life: 0.28, maxLife: 0.28 });
+        const curveAmp = fx === 'street_drift' ? (segStep % 2 === 0 ? -1 : 1) * (10 + segStep * 3.5) : 0;
+        spawnDashSkids(st.decals, sx, sy, ex, ey, curveAmp);
+        startDashMotion(fighter, sx, sy, ex, ey, {
+          duration: fx === 'thunder_iaido' ? 0.11 : fx === 'serious_punch' ? 0.13 : 0.15,
+          fxStyle: fx,
+          chroma: s.chroma,
+          color: dashCol,
+          pure: !s.hasDamage,
+          segStep,
+          onTrail: (gx, gy, idx) => {
+            st.afterimages.push({
+              x: gx,
+              y: gy,
+              angle,
+              pure: fx === 'skate_slide' ? false : !s.hasDamage,
+              chroma: s.chroma,
+              segIdx: idx + segStep,
+              life: 0.3,
+              maxLife: 0.3,
+            });
+            if (fx === 'street_drift') {
+              this.spawnShards(gx, gy, idx % 2 === 0 ? '#FFE600' : dashCol, segStep >= 3 ? 4 : 2, 160);
+            }
+          },
+        });
+        if (fighter.isPlayer) applyCameraKick(st, angle, fx === 'serious_punch' ? 6.5 : fx === 'street_drift' && segStep >= 4 ? 5.5 : 4.0);
+
+        if (fx === 'serious_punch') {
+          st.effects.push({ kind: 'serious_punch', sx, sy, ex, ey, color: s.color, chroma: s.chroma, life: 0.42, maxLife: 0.42 });
+          st.scorchMarks.push({ x: (sx + ex) * 0.5, y: (sy + ey) * 0.5, r: Math.max(48, ev.physics.dashDist * 0.35), seed: 1.2, fxStyle: 'table_flip', life: 3.2, maxLife: 3.2 });
+          if (fighter.isPlayer) st.shake = Math.min(5.5, st.shake + 3);
+          else if (this.isNearPlayer(ex, ey, 650)) st.shake = Math.min(4.5, st.shake + 1.8);
+          st.floatTexts.push({ x: ex, y: ey - 42, text: '認真一拳!!', bg: '#FF3B30', size: 16, isComicPop: true, tilt: -0.1, life: 0.75, maxLife: 0.75 });
+        } else if (fx === 'thunder_iaido') {
+          st.effects.push({ kind: 'thunder_dash', sx, sy, ex, ey, color: s.color, chroma: s.chroma, iaidoBurst: true, life: 0.42, maxLife: 0.42 });
+        } else {
+          if (fx === 'razor_dash') fighter.razorFlip = -(fighter.razorFlip || 1);
+          if (fighter.isPlayer && fx === 'street_drift' && segStep >= 3) {
+            st.driftSpeedlineTimer = segStep >= 4 ? 0.38 : 0.24;
+            st.driftSpeedlineColor = dashCol;
+          }
+          if (fx === 'street_drift' && segStep >= 4) {
+            st.floatTexts.push({ x: ex, y: ey - 38, text: 'DRIFT ×4!', bg: COMIC_PALETTE.yellow, size: 15, isComicPop: true, tilt: -0.1, life: 0.72, maxLife: 0.72 });
+          }
+          st.effects.push({ kind: 'dash', sx, sy, ex, ey, width: s.hasDamage ? ev.physics.dashWidth : 10, color: s.color, chroma: s.chroma, fxStyle: fx, flipDir: fighter.razorFlip || 1, segStep, pure: !s.hasDamage, life: 0.3, maxLife: 0.3 });
+        }
       }
 
       if (s.hasDamage) {
@@ -1450,6 +1815,10 @@ export class ArenaEngine {
           if (!target.alive || target.id === fighter.id) continue;
           const t = clamp(((target.x - sx) * vx + (target.y - sy) * vy) / lenSq, 0, 1);
           if (Math.hypot(target.x - (sx + vx * t), target.y - (sy + vy * t)) <= ev.physics.dashWidth + target.radius) {
+            if (fx === 'razor_dash') {
+              st.effects.push({ kind: 'cross_slash', x: target.x, y: target.y, size: 34, color: s.color, chroma: s.chroma, life: 0.32, maxLife: 0.32 });
+              this.spawnShards(target.x, target.y, '#FFFFFF', 6, 175);
+            }
             if (s.modifier === 'iaido') {
               this.applyDamage(fighter, target, Math.max(8, Math.round(s.damage * 0.55)), ev.physics.knockback * 0.4, angle, s.color, 'dash');
               st.iaidoMarks.push({
@@ -1494,12 +1863,14 @@ export class ArenaEngine {
       }
     } else if (s.type === 'shield') {
       if (fighter.isPlayer || this.isNearPlayer(fighter.x, fighter.y, 750)) audio.playShieldUp();
+      triggerShieldPop(fighter);
       fighter.shieldHp = ev.physics.shieldAmount;
       fighter.shieldTimer = ev.physics.shieldDuration;
       fighter.shieldModifier = s.modifier || 'none';
       fighter.shieldFxStyle = s.fxStyle || '';
+      fighter.shieldChroma = s.chroma || null;
       const r = ev.physics.shieldPulseRadius;
-      st.effects.push({ kind: 'shield_wave', x: fighter.x, y: fighter.y, r, color: s.color, life: 0.34, maxLife: 0.34 });
+      st.effects.push({ kind: 'shield_wave', x: fighter.x, y: fighter.y, r, color: s.color, chroma: s.chroma, life: 0.34, maxLife: 0.34 });
       this.spawnShards(fighter.x, fighter.y, s.color, 12, 180);
       if (s.fxStyle === 'infinity_barrier') {
         st.floatTexts.push({ x: fighter.x, y: fighter.y - 40, text: '無下限!!', bg: COMIC_PALETTE.cyan, size: 15, isComicPop: true, tilt: -0.08, life: 0.75, maxLife: 0.75 });
@@ -1533,7 +1904,10 @@ export class ArenaEngine {
         }
       }
     } else if (s.type === 'summon') {
-      if (fighter.isPlayer || this.isNearPlayer(fighter.x, fighter.y, 750)) audio.playSummon();
+      if (fighter.isPlayer || this.isNearPlayer(fighter.x, fighter.y, 750)) {
+        audio.playSummon();
+        audio.playSummonPop();
+      }
       const cnt = ev.physics.summonCount;
       const cap = ev.physics.maxActiveMinions;
       for (let i = 0; i < cnt; i++) {
@@ -1545,9 +1919,7 @@ export class ArenaEngine {
         const a = angle + (i - (cnt - 1) / 2) * 0.65;
         const mx = clamp(fighter.x + Math.cos(a) * (fighter.radius + 26), 24, WORLD_W - 24);
         const my = clamp(fighter.y + Math.sin(a) * (fighter.radius + 26), 24, WORLD_H - 24);
-        if (s.fxStyle === 'shadow_clone') {
-          st.effects.push({ kind: 'smoke_puff', x: mx, y: my, life: 0.34, maxLife: 0.34 });
-        }
+        st.effects.push({ kind: 'smoke_puff', x: mx, y: my, life: 0.32, maxLife: 0.32 });
         st.minions.push({
           ownerId: fighter.id,
           owner: fighter,
@@ -1564,7 +1936,10 @@ export class ArenaEngine {
           fireInterval: ev.physics.minionFireInterval,
           range: ev.physics.minionRange,
           life: ev.physics.minionDuration,
+          maxLife: ev.physics.minionDuration,
+          packIdx: i,
           color: s.color,
+          chroma: s.chroma,
           visualModel: s.visualModel,
           customPolygon: s.customPolygon,
           modifier: s.modifier || 'none',
@@ -1580,126 +1955,22 @@ export class ArenaEngine {
       }
       st.effects.push({ kind: 'shield_wave', x: fighter.x, y: fighter.y, r: 46, color: s.color, life: 0.28, maxLife: 0.28 });
     } else if (s.type === 'melee') {
-      const pm = fighter.perkMods || {};
-      const isWhirl = s.modifier === 'whirlwind';
-      const r = Math.round(ev.physics.meleeRadius * (pm.sizeMul || 1) * (isWhirl ? 1.12 : 1));
-      const arc = isWhirl ? Math.PI * 2 : ev.physics.meleeArc;
-      if (fighter.isPlayer || this.isNearPlayer(fighter.x, fighter.y, 850)) audio.playMeleeSlash(clamp(s.damage / 90, 0.2, 1));
-      fighter.squashX = 1.24;
-      fighter.squashY = 0.84;
-      fighter.meleeFlip = -(fighter.meleeFlip || 1);
-      this.setFighterExpr(fighter, 'attack', 0.25);
-      st.effects.push({
-        kind: 'melee_slash',
-        x: fighter.x,
-        y: fighter.y,
-        angle,
-        radius: r,
-        arc,
-        color: s.color,
-        fxStyle: s.fxStyle || '',
-        whirlwind: isWhirl,
-        flipDir: fighter.meleeFlip,
-        life: 0.26,
-        maxLife: 0.26,
+      // Bots & instant melee triggers use the unified 3-stage melee strike system!
+      let slotIdx = 0;
+      for (let sl = 0; sl < SKILL_SLOT_COUNT; sl++) {
+        if (fighter.skillEvals?.[sl]?.skill === s) { slotIdx = sl; break; }
+      }
+      executeMeleeStrike(fighter, slotIdx, ev, angle, { isCharged: false, chargeRatio: 0 }, {
+        ...this.getArenaMeleeHooks(fighter),
+        onConsumeCooldown: () => {}, // already consumed in tryCastSkill
       });
-
-      const inSlashCone = (tx, ty, tr) => {
-        const dx = tx - fighter.x;
-        const dy = ty - fighter.y;
-        if (Math.hypot(dx, dy) > r + tr) return false;
-        if (isWhirl) return true;
-        let da = Math.atan2(dy, dx) - angle;
-        while (da > Math.PI) da -= Math.PI * 2;
-        while (da < -Math.PI) da += Math.PI * 2;
-        return Math.abs(da) <= arc * 0.54;
-      };
-
-      // SIGNATURE MELEE MECHANIC: Slice or 1.4x Deflect incoming enemy projectiles!
-      let chopped = 0;
-      for (let pi = st.projectiles.length - 1; pi >= 0; pi--) {
-        const pr = st.projectiles[pi];
-        if (pr.ownerId === fighter.id) continue;
-        if (inSlashCone(pr.x, pr.y, pr.radius + 8)) {
-          chopped++;
-          if (s.modifier === 'deflect') {
-            pr.ownerId = fighter.id;
-            pr.owner = fighter;
-            pr.vx = -pr.vx * 1.4;
-            pr.vy = -pr.vy * 1.4;
-            pr.angle = Math.atan2(pr.vy, pr.vx);
-            pr.color = COMIC_PALETTE.cyan;
-            pr.life = Math.max(pr.life, 0.9);
-            pr.hitIds?.clear();
-            this.spawnShards(pr.x, pr.y, COMIC_PALETTE.cyan, 10, 210);
-          } else {
-            this.spawnShards(pr.x, pr.y, COMIC_PALETTE.yellow, 8, 190);
-            st.projectiles.splice(pi, 1);
-          }
-        }
-      }
-      if (chopped > 0) {
-        if (fighter.isPlayer || this.isNearPlayer(fighter.x, fighter.y, 850)) audio.playMeleeDeflect();
-        if (fighter.isPlayer) this.triggerComicImpact(s.modifier === 'deflect' ? 52 : 35, angle, false);
-        st.floatTexts.push({
-          x: fighter.x + Math.cos(angle) * 34,
-          y: fighter.y + Math.sin(angle) * 34 - 24,
-          text: s.modifier === 'deflect' ? '⚔ 彈反!!' : '⚔ 斬彈!',
-          bg: s.modifier === 'deflect' ? COMIC_PALETTE.cyan : COMIC_PALETTE.yellow,
-          size: 14,
-          isComicPop: true,
-          tilt: -0.1,
-          life: 0.65,
-          maxLife: 0.65,
-        });
-      }
-
-      for (const target of st.fighters) {
-        if (!target.alive || target.id === fighter.id) continue;
-        if (inSlashCone(target.x, target.y, target.radius)) {
-          const hitA = Math.atan2(target.y - fighter.y, target.x - fighter.x);
-          this.applyDamage(fighter, target, s.damage, ev.physics.knockback, hitA, s.color, 'dash');
-        }
-      }
-      for (const m of st.minions) {
-        if (m.ownerId === fighter.id || m.hp <= 0) continue;
-        if (inSlashCone(m.x, m.y, m.radius)) this.damageMinion(m, s.damage, s.color);
-      }
-      for (const b of st.barrels || []) {
-        if (!b.alive) continue;
-        if (inSlashCone(b.x, b.y, b.radius)) this.damageBarrel(b, s.damage, fighter);
-      }
-
-      if (s.modifier === 'swordWave') {
-        const waveSpd = ev.physics.meleeWaveSpeed * (pm.projSpeedMul || 1);
-        st.projectiles.push({
-          ownerId: fighter.id,
-          owner: fighter,
-          x: fighter.x + Math.cos(angle) * (fighter.radius + 10),
-          y: fighter.y + Math.sin(angle) * (fighter.radius + 10),
-          vx: Math.cos(angle) * waveSpd,
-          vy: Math.sin(angle) * waveSpd,
-          angle,
-          radius: Math.max(16, Math.round(r * 0.24)),
-          damage: Math.max(10, Math.round(s.damage * 0.55)),
-          knockback: Math.round(ev.physics.knockback * 0.5),
-          color: s.color,
-          visualModel: 'blade',
-          customPolygon: null,
-          modifier: 'pierce',
-          fxStyle: s.fxStyle || 'sword_wave',
-          isSwordWave: true,
-          bouncesLeft: pm.extraBounces || 0,
-          hitIds: new Set(),
-          sourceType: 'projectile',
-          life: ev.physics.meleeWaveRange / waveSpd,
-        });
-      }
     } else if (s.type === 'tether') {
       const pm = fighter.perkMods || {};
-      if (fighter.isPlayer || this.isNearPlayer(fighter.x, fighter.y, 850)) audio.playChainFire();
-      fighter.squashX = 1.22;
-      fighter.squashY = 0.84;
+      if (fighter.isPlayer || this.isNearPlayer(fighter.x, fighter.y, 850)) {
+        if (s.fxStyle === 'shadow_bind') audio.playShadowBind();
+        else audio.playChainFire();
+      }
+      applyTetherCastMotion(fighter, angle);
       this.setFighterExpr(fighter, 'attack', 0.25);
       const tSpd = ev.physics.tetherSpeed * (pm.projSpeedMul || 1);
       st.tethers.push({
@@ -1717,6 +1988,7 @@ export class ArenaEngine {
         pullRatio: ev.physics.tetherPullRatio,
         bindDuration: ev.physics.tetherBindDuration,
         color: s.color,
+        chroma: s.chroma,
         modifier: s.modifier || 'none',
         fxStyle: s.fxStyle || '',
         life: ev.physics.tetherRange / tSpd,
@@ -1747,10 +2019,13 @@ export class ArenaEngine {
     barrel.respawnTimer = 18;
     const blastR = 105;
     audio.playBarrelBoom();
-    st.shake = Math.min(18, st.shake + 11);
+    if (attacker?.isPlayer || this.isNearPlayer(barrel.x, barrel.y, 680)) {
+      st.shake = Math.min(5.5, st.shake + (attacker?.isPlayer ? 3 : 1.8));
+    }
     const seed = Math.random() * 6;
     st.effects.push({ kind: 'starburst', x: barrel.x, y: barrel.y, r: blastR, color: '#FF3B30', seed, life: 0.42, maxLife: 0.42 });
     st.scorchMarks.push({ x: barrel.x, y: barrel.y, r: blastR * 0.85, seed, life: 3.0, maxLife: 3.0 });
+    spawnBlastCrater(st.decals, barrel.x, barrel.y, blastR, '#FF3B30');
     this.spawnShards(barrel.x, barrel.y, '#FF3B30', 18, 260);
     st.floatTexts.push({ x: barrel.x, y: barrel.y - 26, text: 'BOOM!', bg: COMIC_PALETTE.yellow, size: 16, isComicPop: true, tilt: -0.08, life: 0.72, maxLife: 0.72 });
 
@@ -1817,6 +2092,12 @@ export class ArenaEngine {
       const absorbed = Math.min(target.shieldHp, remainingDmg);
       target.shieldHp -= absorbed;
       remainingDmg -= absorbed;
+      if (absorbed > 0) {
+        const hitRimA = Math.atan2(attacker.y - target.y, attacker.x - target.x);
+        triggerShieldHitFlash(target, hitRimA);
+        if (target.isPlayer || attacker.isPlayer) audio.playShieldBlock();
+        this.spawnShards(target.x + Math.cos(hitRimA) * (target.radius + 10), target.y + Math.sin(hitRimA) * (target.radius + 10), '#FFFFFF', 6, 170);
+      }
       if (absorbed > 0 && remainingDmg <= 0) {
         this.setFighterExpr(target, 'victory', 0.8);
       }
@@ -1845,7 +2126,7 @@ export class ArenaEngine {
       target.dodgeInvuln = Math.max(target.dodgeInvuln, 1.2);
       audio.playUltAwaken();
       st.effects.push({ kind: 'shield_wave', x: target.x, y: target.y, r: 120, color: COMIC_PALETTE.yellow, life: 0.45, maxLife: 0.45 });
-      st.floatTexts.push({ x: target.x, y: target.y - 44, text: '✨ 殘血金身!!', bg: COMIC_PALETTE.yellow, size: 16, isComicPop: true, tilt: -0.08, life: 0.9, maxLife: 0.9 });
+      st.floatTexts.push({ x: target.x, y: target.y - 44, text: '殘血金身!!', bg: COMIC_PALETTE.yellow, size: 16, isComicPop: true, tilt: -0.08, life: 0.9, maxLife: 0.9 });
       for (const other of st.fighters) {
         if (!other.alive || other.id === target.id) continue;
         if (Math.hypot(other.x - target.x, other.y - target.y) <= 135) {
@@ -1881,14 +2162,36 @@ export class ArenaEngine {
           fxStyle: '',
           isClusterChild: true,
         });
-        st.floatTexts.push({ x: target.x, y: target.y - 36, text: '💣 反咬掉雷!!', bg: '#FF6B00', size: 13, isComicPop: true, tilt: 0.08, life: 0.7, maxLife: 0.7 });
+        st.floatTexts.push({ x: target.x, y: target.y - 36, text: '反咬掉雷!!', bg: '#FF6B00', size: 13, isComicPop: true, tilt: 0.08, life: 0.7, maxLife: 0.7 });
       }
     }
 
+    if (attacker && attacker.skillStats) {
+      let sIdx = attacker.lastCastSlot ?? 0;
+      if (sourceType && attacker.skillEvals) {
+        const matched = attacker.skillEvals.findIndex((ev) => ev?.skill?.type === sourceType);
+        if (matched !== -1) sIdx = matched;
+      }
+      const stat = attacker.skillStats[sIdx];
+      if (stat) {
+        stat.damage += totalAmount;
+        stat.maxHit = Math.max(stat.maxHit, Math.round(totalAmount));
+        if (target.hp <= 0 && attacker.id !== target.id) stat.kills += 1;
+      }
+    }
+
+    let playerComboCount = 1;
+    if (attacker?.isPlayer && !target.isPlayer && totalAmount > 0) {
+      playerComboCount = this.addPlayerCombo();
+    }
+
     if (target.isPlayer || attacker?.isPlayer) {
-      st.shake = Math.min(14, st.shake + 2.8 + totalAmount * 0.08);
-      audio.playHit(totalAmount);
-      this.triggerComicImpact(remainingDmg, angle, target.hp <= 0);
+      audio.playHit(totalAmount, attacker?.isPlayer ? playerComboCount : 1);
+      // Gentle micro-shake on heavy impacts (>= 42 dmg) whether dealing or taking damage
+      if (totalAmount >= 42) {
+        st.shake = Math.min(5, st.shake + (attacker?.isPlayer ? 1.8 : 1.3));
+        this.triggerComicImpact(remainingDmg, angle, target.hp <= 0);
+      }
     }
 
     st.floatTexts.push({
@@ -1929,7 +2232,9 @@ export class ArenaEngine {
       st.effects.push({ kind: 'starburst', x: target.x, y: target.y, r: target.radius * 3.0, color: target.accent, seed: 1.5, life: 0.45, maxLife: 0.45 });
       st.floatTexts.push({ x: target.x, y: target.y - target.radius - 32, text: koWord, bg: COMIC_PALETTE.yellow, size: 18, isComicPop: true, tilt: -0.1, life: 0.9, maxLife: 0.9 });
       audio.playKill();
-      st.shake = Math.min(16, st.shake + 10);
+      if (attacker?.isPlayer || target.isPlayer || this.isNearPlayer(target.x, target.y, 700)) {
+        st.shake = Math.min(6, st.shake + (attacker?.isPlayer || target.isPlayer ? 3.5 : 1.8));
+      }
 
       if (attacker && attacker.id !== target.id) {
         attacker.kills += 1;
@@ -1937,14 +2242,15 @@ export class ArenaEngine {
         const prevE = attacker.ultEnergy || 0;
         attacker.ultEnergy = Math.min(100, prevE + killEnergy);
         if (attacker.isPlayer) {
-          st.floatTexts.push({ x: attacker.x, y: attacker.y - 46, text: `⚡ +${killEnergy}% 大招!`, bg: COMIC_PALETTE.cyan, size: 13, isComicPop: true, tilt: -0.06, life: 0.85, maxLife: 0.85 });
+          st.floatTexts.push({ x: attacker.x, y: attacker.y - 46, text: `+${killEnergy}% 大招!`, bg: COMIC_PALETTE.cyan, size: 13, isComicPop: true, tilt: -0.06, life: 0.85, maxLife: 0.85 });
           if (prevE < 100 && attacker.ultEnergy >= 100 && !attacker.ultReadyPlayed) {
             attacker.ultReadyPlayed = true;
             audio.playUltReady();
           }
         }
         this.setFighterExpr(attacker, 'victory', 0.8);
-        st.killFeed.unshift({ text: `${attacker.name} ${koWord} ${target.name}`, life: 4.0 });
+        const kQuip = KILL_QUIPS[Math.floor(Math.random() * KILL_QUIPS.length)];
+        st.killFeed.unshift({ text: `${attacker.name} ${kQuip} ${target.name}`, life: 4.0 });
       } else {
         st.killFeed.unshift({ text: `${target.name} 毒圈陣亡`, life: 4.0 });
       }
@@ -2024,28 +2330,19 @@ export class ArenaEngine {
     this.resolveObstacleCollision(f);
     if (f.isPlayer || this.isNearPlayer(f.x, f.y, 850)) audio.playShieldUp();
     st.effects.push({ kind: 'shield_wave', x: f.x, y: f.y, r: f.radius * 2.6, color: COMIC_PALETTE.lime, life: 0.36, maxLife: 0.36 });
-    st.floatTexts.push({ x: f.x, y: f.y - 36, text: '⚡ RESPAWN!', bg: COMIC_PALETTE.lime, size: 15, isComicPop: true, tilt: -0.06, life: 0.85, maxLife: 0.85 });
+    st.floatTexts.push({ x: f.x, y: f.y - 36, text: 'RESPAWN!', bg: COMIC_PALETTE.lime, size: 15, isComicPop: true, tilt: -0.06, life: 0.85, maxLife: 0.85 });
   }
 
   checkMatchEnd(koX, koY, koWord = 'K.O.!') {
     const st = this.state;
-    if (st.matchOver || st.finishCam) return;
+    if (st.matchOver) return;
     const aliveList = st.fighters.filter((f) => f.alive);
 
     const playerLost = !st.player.alive;
     const playerWon = aliveList.length === 1 && aliveList[0].isPlayer;
     if (!playerLost && !playerWon) return;
 
-    audio.playFinishSlowmo();
-    st.finishCam = {
-      timer: 0.42,
-      maxTimer: 0.42,
-      x: koX ?? st.player.x,
-      y: koY ?? st.player.y,
-      koWord: playerWon ? koWord : 'WRECKED!',
-      victory: playerWon,
-      rank: playerWon ? 1 : aliveList.length + 1,
-    };
+    this.finishMatch(playerWon, playerWon ? 1 : aliveList.length + 1);
   }
 
   launchNextBo3Round() {
@@ -2081,7 +2378,7 @@ export class ArenaEngine {
         const choices = rollThreePerks(this.bo3.p1Perks || []);
         this.bo3.pendingChoices = choices;
         this.bo3.pickedThisRound = false;
-        this.hud.bo3PerkTitle.textContent = '🃏 敗方逆轉抽卡！從 3 張漫畫強化卡選 1 張永久疊加至本場 BO3：';
+        this.hud.bo3PerkTitle.innerHTML = `${iconHtml('spark', 15)} 敗方逆轉抽卡！從 3 張漫畫強化卡選 1 張永久疊加至本場 BO3：`;
         choices.forEach((perk) => {
           const card = document.createElement('button');
           card.type = 'button';
@@ -2090,12 +2387,12 @@ export class ArenaEngine {
           card.innerHTML = `
             <div class="perk-card-stripe" style="background:${perk.color}"></div>
             <div class="perk-card-top">
-              <span class="perk-card-icon">${perk.icon}</span>
+              <span class="perk-card-icon">${iconHtml(perk.icon, 20)}</span>
               <span class="perk-card-tag">${perk.tag}</span>
             </div>
             <strong>${perk.name}</strong>
             <p>${perk.desc}</p>
-            <span class="perk-picked-pill hidden">✓ 已選取</span>
+            <span class="perk-picked-pill hidden">${iconHtml('check', 12)} 已選取</span>
           `;
           card.addEventListener('click', () => {
             audio.playSlotRoll();
@@ -2119,13 +2416,13 @@ export class ArenaEngine {
         this.bo3.p2Perks.push(picked.id);
         this.bo3.pendingChoices = null;
         this.bo3.pickedThisRound = true;
-        this.hud.bo3PerkTitle.textContent = '⚠ 敗方逆轉機制觸發：對手剛抽中 1 張漫畫強化卡！';
+        this.hud.bo3PerkTitle.innerHTML = `${iconHtml('warn', 15)} 敗方逆轉機制觸發：對手剛抽中 1 張漫畫強化卡！`;
         this.hud.bo3PerkGrid.innerHTML = `
           <div class="bo3-rival-perk-alert">
-            <span class="perk-card-icon">${picked.icon}</span>
+            <span class="perk-card-icon">${iconHtml(picked.icon, 22)}</span>
             <div>
               <strong>對手獲得強化卡：【${picked.name}】(${picked.tag})</strong>
-              <p>${picked.desc} — 建議立刻點下方「⚙ 開啟技能庫反制換技」！</p>
+              <p>${picked.desc} — 建議立刻點下方「開啟技能庫反制換技」！</p>
             </div>
           </div>
         `;
@@ -2170,7 +2467,28 @@ export class ArenaEngine {
       kills: st.player.kills || 0,
       combos: st.player.combos || 0,
     });
-    this.onProfileUpdated?.(updatedProfile);
+    // Record real combat telemetry for ALL fighters (Player & AI!) into telemetry.js!
+    const winnerId = victory ? st.player.id : (st.fighters.find((f) => f.alive && !f.isPlayer)?.id || this.lastKillerFighter?.id);
+    recordCombatTelemetry(
+      st.fighters.map((f) => ({
+        won: f.id === winnerId,
+        maxCombo: f.isPlayer ? st.playerCombo?.maxCount || 0 : 0,
+        skills: (f.skillEvals || []).map((ev, idx) => ({
+          skill: ev.skill,
+          damage: f.skillStats?.[idx]?.damage || 0,
+          maxHit: f.skillStats?.[idx]?.maxHit || 0,
+          kills: f.skillStats?.[idx]?.kills || 0,
+        })),
+      }))
+    );
+    let bossUnlockMsg = '';
+    if (victory && st.bossDef) {
+      const unlockRes = markBossDefeated(st.bossDef.id);
+      bossUnlockMsg = unlockRes.firstClear
+        ? `NEW SKILLS UNLOCKED!! 已永久奪取「${st.bossDef.title}」全部動漫技能與原型造型！`
+        : `再次制霸「${st.bossDef.title}」！`;
+    }
+    this.onProfileUpdated?.(loadProfile());
 
     const rivalFighter =
       this.lastKillerFighter ||
@@ -2178,11 +2496,13 @@ export class ArenaEngine {
     this.lastRivalBuild = rivalFighter?.build || null;
 
     const bo3Suffix = this.bo3 ? ` (${this.bo3.p1Wins}-${this.bo3.p2Wins})` : '';
-    this.hud.resultTag.textContent = (victory ? 'K.O. VICTORY!' : 'WRECKED!') + bo3Suffix;
+    this.hud.resultTag.textContent = (victory ? (st.bossDef ? 'BOSS DEFEATED!' : 'K.O. VICTORY!') : 'WRECKED!') + bo3Suffix;
     this.hud.resultTag.classList.toggle('defeat', !victory);
-    this.hud.resultSubtitle.textContent = victory
-      ? `完美制霸！目前連勝 ${updatedProfile.streak} 場 · 點擊下方再戰或偷學對手靈感。`
-      : `第 ${rank} / ${st.totalCount} 名 — 覺得對手配點太強？一鍵偷學回來反打！`;
+    const quipPool = victory ? RESULT_QUIPS_WIN : RESULT_QUIPS_LOSE;
+    const quip = quipPool[Math.floor(Math.random() * quipPool.length)];
+    this.hud.resultSubtitle.textContent = bossUnlockMsg || (victory
+      ? `${quip}（連勝 ${updatedProfile.streak} 場）`
+      : `第 ${rank} / ${st.totalCount} 名 · ${quip}`);
 
     const secs = Math.floor(st.elapsed);
     const mins = Math.floor(secs / 60);
@@ -2204,13 +2524,17 @@ export class ArenaEngine {
     return p ? Math.hypot(x - p.x, y - p.y) <= maxDist : false;
   }
 
-  collidesAnyObstacle(x, y, radius) {
+  findHitObstacle(x, y, radius) {
     for (const obs of this.state.obstacles) {
       const cx = clamp(x, obs.x, obs.x + obs.w);
       const cy = clamp(y, obs.y, obs.y + obs.h);
-      if (Math.hypot(x - cx, y - cy) < radius) return true;
+      if (Math.hypot(x - cx, y - cy) < radius) return obs;
     }
-    return false;
+    return null;
+  }
+
+  collidesAnyObstacle(x, y, radius) {
+    return Boolean(this.findHitObstacle(x, y, radius));
   }
 
   resolveObstacleCollision(ent) {
@@ -2276,9 +2600,9 @@ export class ArenaEngine {
     }
     if (st.matchOver) return;
 
-    st.shake = Math.max(0, st.shake - dt * 32);
-    st.shakeDirX *= Math.pow(0.02, dt);
-    st.shakeDirY *= Math.pow(0.02, dt);
+    st.shake = Math.max(0, st.shake - dt * 45);
+    st.shakeDirX *= Math.pow(0.004, dt);
+    st.shakeDirY *= Math.pow(0.004, dt);
     if (st.ultCutIn) {
       st.ultCutIn.timer -= dt;
       if (st.ultCutIn.timer <= 0) st.ultCutIn = null;
@@ -2300,6 +2624,10 @@ export class ArenaEngine {
       }
     }
 
+    updateBattlefieldDecals(st.decals, dt);
+    for (const obs of st.obstacles || []) {
+      if (obs.shakeTimer > 0) obs.shakeTimer = Math.max(0, obs.shakeTimer - dt);
+    }
     for (let i = st.scorchMarks.length - 1; i >= 0; i--) {
       st.scorchMarks[i].life -= dt;
       if (st.scorchMarks[i].life <= 0) st.scorchMarks.splice(i, 1);
@@ -2352,8 +2680,11 @@ export class ArenaEngine {
 
   updateLocal(dt) {
     const st = this.state;
-    st.impactFrameTimer = Math.max(0, st.impactFrameTimer - dt);
-    st.impactCooldown = Math.max(0, st.impactCooldown - dt);
+    if (st.playerCombo && st.playerCombo.count > 0) {
+      st.playerCombo.timer = Math.max(0, st.playerCombo.timer - dt);
+      st.playerCombo.pop = Math.max(0, st.playerCombo.pop - dt * 5.2);
+      if (st.playerCombo.timer <= 0) st.playerCombo.count = 0;
+    }
     if (st.cursorReject) {
       st.cursorReject.timer -= dt;
       st.cursorReject.x = this.mouseScreen.x;
@@ -2364,31 +2695,15 @@ export class ArenaEngine {
       if (st.cursorReject.timer <= 0) st.cursorReject = null;
     }
 
-    // Freeze arena on matchOver so result card sits over the dramatic final frame!
+    // Freeze arena on matchOver so result card sits over the final frame!
     if (st.matchOver) return;
 
-    // Dramatic Finish Cam Slow-Motion (0.18x speed for 0.42s before freezing into Result Overlay!)
-    if (st.finishCam) {
-      st.finishCam.timer -= dt;
-      st.camera.x += (st.finishCam.x - st.camera.x) * Math.min(1, dt * 10);
-      st.camera.y += (st.finishCam.y - st.camera.y) * Math.min(1, dt * 10);
-      if (st.finishCam.timer <= 0) {
-        const fc = st.finishCam;
-        st.finishCam = null;
-        this.finishMatch(fc.victory, fc.rank);
-        return;
-      }
-      dt *= 0.18;
-    }
-
-    if (st.hitstopTimer > 0) {
-      st.hitstopTimer = Math.max(0, st.hitstopTimer - dt);
-      return;
-    }
-
-    st.shake = Math.max(0, st.shake - dt * 32);
-    st.shakeDirX *= Math.pow(0.02, dt);
-    st.shakeDirY *= Math.pow(0.02, dt);
+    // ZERO global hitstop / time-freeze / slow-mo: run at smooth 60 FPS continuously!
+    st.shake = Math.max(0, st.shake - dt * 45);
+    st.shakeDirX *= Math.pow(0.004, dt);
+    st.shakeDirY *= Math.pow(0.004, dt);
+    stepCameraKick(st, dt);
+    if (st.driftSpeedlineTimer > 0) st.driftSpeedlineTimer = Math.max(0, st.driftSpeedlineTimer - dt);
 
     // 1.2s READY... FIGHT! Intro Countdown (lets players orient before skills unlock!)
     if ((st.introTimer || 0) > 0) {
@@ -2432,8 +2747,8 @@ export class ArenaEngine {
       p.aimY = wm.y;
       p.angle = Math.atan2(wm.y - p.y, wm.x - p.x);
 
-      if (this.mouseButtons.left && p.skillEvals[0].skill.type !== 'dash' && p.cooldowns[0] <= 0) this.castPlayerSlot(0);
-      if (this.mouseButtons.right && p.skillEvals[1].skill.type !== 'dash' && p.cooldowns[1] <= 0) this.castPlayerSlot(1);
+      if (this.mouseButtons.left && p.skillEvals[0].skill.type !== 'dash' && p.skillEvals[0].skill.type !== 'melee' && p.cooldowns[0] <= 0) this.castPlayerSlot(0);
+      if (this.mouseButtons.right && p.skillEvals[1].skill.type !== 'dash' && p.skillEvals[1].skill.type !== 'melee' && p.cooldowns[1] <= 0) this.castPlayerSlot(1);
     }
 
     for (const f of st.fighters) {
@@ -2455,6 +2770,7 @@ export class ArenaEngine {
         st.floatTexts.push({ x: f.x, y: f.y - 46, text: 'ULT READY!! [Q]', bg: COMIC_PALETTE.yellow, size: 16, isComicPop: true, tilt: -0.08, life: 1.0, maxLife: 1.0 });
       }
       if (f.awakenTimer > 0) f.awakenTimer = Math.max(0, f.awakenTimer - dt);
+      if (f.dogBiteTimer > 0) f.dogBiteTimer = Math.max(0, f.dogBiteTimer - dt);
 
       const isTimeFrozen = (st.timeStops || []).some((tz) => tz.ownerId !== f.id && Math.hypot(f.x - tz.x, f.y - tz.y) <= tz.radius + f.radius);
       if (isTimeFrozen) {
@@ -2503,19 +2819,32 @@ export class ArenaEngine {
       if (!f.isPlayer) updateBotAI(f, st, dt);
 
       let speedMul = f.castLock > 0 ? 0.45 : 1.0;
+      if (f.meleeCharge) speedMul *= 0.55;
+      if (f.stunTimer > 0) speedMul = 0;
       if (f.shieldTimer > 0 && f.shieldModifier === 'speedBoost') speedMul *= 1.35;
       if (f.awakenTimer > 0) speedMul *= 1.32;
       if (f.slowTimer > 0) speedMul *= 0.7;
       f.vx = f.inputX * f.moveSpeed * speedMul + f.kbVx;
       f.vy = f.inputY * f.moveSpeed * speedMul + f.kbVy;
 
+      stepActorMotion(f, dt, (nx, ny) => ({
+        x: clamp(nx, f.radius + 14, WORLD_W - f.radius - 14),
+        y: clamp(ny, f.radius + 14, WORLD_H - f.radius - 14),
+      }));
+      stepMeleeState(f, dt, f.angle, this.getArenaMeleeHooks(f));
       const spd = Math.hypot(f.vx, f.vy);
-      if (spd > 35) f.walkPhase = (f.walkPhase || 0) + dt;
-      f.squashX += ((spd > 140 ? 1.08 : 1.0) - f.squashX) * Math.min(1, dt * 13);
-      f.squashY += ((spd > 140 ? 0.93 : 1.0) - f.squashY) * Math.min(1, dt * 13);
-
-      f.x = clamp(f.x + f.vx * dt, f.radius + 14, WORLD_W - f.radius - 14);
-      f.y = clamp(f.y + f.vy * dt, f.radius + 14, WORLD_H - f.radius - 14);
+      if (spd > 35) {
+        f.walkPhase = (f.walkPhase || 0) + dt;
+        if (f.awakenTimer > 0 && Math.random() < 0.22) {
+          st.afterimages.push({ x: f.x, y: f.y, angle: f.angle, pure: false, chroma: 'lava_sun', segIdx: 0, life: 0.24, maxLife: 0.24 });
+        }
+      }
+      if (!f.dashAnim) {
+        f.squashX += ((spd > 140 ? 1.08 : 1.0) - f.squashX) * Math.min(1, dt * 13);
+        f.squashY += ((spd > 140 ? 0.93 : 1.0) - f.squashY) * Math.min(1, dt * 13);
+        f.x = clamp(f.x + f.vx * dt, f.radius + 14, WORLD_W - f.radius - 14);
+        f.y = clamp(f.y + f.vy * dt, f.radius + 14, WORLD_H - f.radius - 14);
+      }
       f.kbVx *= Math.pow(0.015, dt);
       f.kbVy *= Math.pow(0.015, dt);
       this.resolveObstacleCollision(f);
@@ -2630,14 +2959,33 @@ export class ArenaEngine {
     for (let i = st.grenades.length - 1; i >= 0; i--) {
       const g = st.grenades[i];
       g.timer -= dt;
+      const gProg = clamp(1 - g.timer / Math.max(0.001, g.duration), 0, 1);
+      if (g.fxStyle === 'spray_can' && !g.bounced && gProg >= 0.58) {
+        g.bounced = true;
+        if (this.isNearPlayer(g.tx, g.ty, 750)) audio.playGrenadeBounce();
+        const bx = g.sx + (g.tx - g.sx) * 0.58;
+        const by = g.sy + (g.ty - g.sy) * 0.58;
+        const bCol = resolveChromaColor(g.chroma, g.color, st.elapsed, 0);
+        spawnPaintSplat(st.decals, bx, by, bCol, 15);
+        this.spawnShards(bx, by, bCol, 5, 145);
+      }
       if (g.timer <= 0) {
-        if (this.isNearPlayer(g.tx, g.ty, 850)) {
+        if (this.isNearPlayer(g.tx, g.ty, 750)) {
           audio.playAoeBlast(g.radius / 130);
-          st.shake = Math.min(14, st.shake + 5 + g.radius * 0.04);
+          st.shake = Math.min(5.5, st.shake + (g.owner?.isPlayer ? 2.2 : 1.3));
         }
         const seed = Math.random() * 6;
         st.effects.push({ kind: 'starburst', x: g.tx, y: g.ty, r: g.radius, color: g.color, seed, life: 0.34, maxLife: 0.34 });
         st.scorchMarks.push({ x: g.tx, y: g.ty, r: g.radius * 0.85, seed, fxStyle: g.fxStyle || '', life: 2.6, maxLife: 2.6 });
+        spawnBlastCrater(st.decals, g.tx, g.ty, g.radius, g.color);
+        for (const obs of st.obstacles) {
+          const ocx = clamp(g.tx, obs.x, obs.x + obs.w);
+          const ocy = clamp(g.ty, obs.y, obs.y + obs.h);
+          if (Math.hypot(g.tx - ocx, g.ty - ocy) <= g.radius + 18) {
+            damageObstacleVisual(obs, ocx, ocy);
+            this.spawnShards(ocx, ocy, '#D5CFC5', 5, 165);
+          }
+        }
         if (g.fxStyle === 'table_flip') {
           st.floatTexts.push({ x: g.tx, y: g.ty - 32, text: '掀桌衝擊!!', bg: COMIC_PALETTE.orange, size: 15, isComicPop: true, tilt: -0.1, life: 0.72, maxLife: 0.72 });
         }
@@ -2790,6 +3138,43 @@ export class ArenaEngine {
           }
         }
       },
+      hitCone: (owner, ownerId, sx, sy, ang, len, halfAngle, coreR, dmg, kb, col, src) => {
+        const inMegaCone = (tx, ty, tr) => {
+          const dx = tx - sx;
+          const dy = ty - sy;
+          const dist = Math.hypot(dx, dy);
+          if (dist > len + tr) return { hit: false, dist };
+          let da = Math.atan2(dy, dx) - ang;
+          while (da > Math.PI) da -= Math.PI * 2;
+          while (da < -Math.PI) da += Math.PI * 2;
+          return { hit: Math.abs(da) <= halfAngle + 0.08, dist };
+        };
+        // Vaporize all enemy projectiles inside the Serious Punch shockwave cone!
+        for (let pi = st.projectiles.length - 1; pi >= 0; pi--) {
+          const pr = st.projectiles[pi];
+          if (pr.ownerId === ownerId) continue;
+          if (inMegaCone(pr.x, pr.y, pr.radius + 10).hit) {
+            this.spawnShards(pr.x, pr.y, '#FFFFFF', 6, 220);
+            st.projectiles.splice(pi, 1);
+          }
+        }
+        for (const target of st.fighters) {
+          if (!target.alive || target.id === ownerId) continue;
+          const res = inMegaCone(target.x, target.y, target.radius);
+          if (res.hit) {
+            const mul = res.dist <= coreR ? 1.0 : 0.65;
+            this.applyDamage(owner, target, Math.round(dmg * mul), kb * (res.dist <= coreR ? 1.15 : 0.85), Math.atan2(target.y - sy, target.x - sx), col, src);
+          }
+        }
+        for (const m of st.minions) {
+          if (m.ownerId === ownerId || m.hp <= 0) continue;
+          if (inMegaCone(m.x, m.y, m.radius).hit) this.damageMinion(m, dmg, col);
+        }
+        for (const b of st.barrels || []) {
+          if (!b.alive) continue;
+          if (inMegaCone(b.x, b.y, b.radius).hit) this.damageBarrel(b, dmg * 2, owner);
+        }
+      },
     });
 
     // King of the Hill Objective Progress (3s respawn mode, 6.8%/sec capture, 90s clock + overtime!)
@@ -2805,17 +3190,9 @@ export class ArenaEngine {
         k.holderName = cap.name;
         k.holderColor = cap.isPlayer ? COMIC_PALETTE.playerBlue : COMIC_PALETTE.enemyPink;
         if (k.progressById[cap.id] >= 100) {
-          audio.playFinishSlowmo();
           const won = cap.isPlayer;
-          st.finishCam = {
-            timer: 0.42,
-            maxTimer: 0.42,
-            x: cap.x,
-            y: cap.y,
-            koWord: won ? 'ZONE CAPTURED!!' : 'ZONE LOST!',
-            victory: won,
-            rank: won ? 1 : 2,
-          };
+          this.finishMatch(won, won ? 1 : 2);
+          return;
         }
       }
       const ranked = st.fighters
@@ -2830,23 +3207,15 @@ export class ArenaEngine {
         k.holderName = leader.f.name;
         k.holderColor = leader.f.isPlayer ? COMIC_PALETTE.playerBlue : COMIC_PALETTE.enemyPink;
       }
-      if (!st.finishCam && k.timeLeft <= 0) {
+      if (!st.matchOver && k.timeLeft <= 0) {
         const isTied = runnerUp && Math.abs(leader.val - runnerUp.val) < 0.5;
         if (isTied) {
           k.overtime = true;
         } else if (leader) {
-          audio.playFinishSlowmo();
           const won = leader.f.isPlayer;
           const pRank = ranked.findIndex((r) => r.f.isPlayer) + 1;
-          st.finishCam = {
-            timer: 0.42,
-            maxTimer: 0.42,
-            x: k.x,
-            y: k.y,
-            koWord: won ? 'TIME UP · WIN!!' : 'TIME UP · LOST!',
-            victory: won,
-            rank: Math.max(1, pRank),
-          };
+          this.finishMatch(won, Math.max(1, pRank));
+          return;
         }
       }
     }
@@ -2871,6 +3240,7 @@ export class ArenaEngine {
     for (let i = st.telegraphs.length - 1; i >= 0; i--) {
       const tel = st.telegraphs[i];
       tel.timer -= dt;
+      if (tel.fxStyle === 'serious_punch' && tel.owner?.alive) tel.owner.chargeVibe = 0.85;
       if (tel.kind === 'line' && tel.owner.alive) {
         tel.sx = tel.owner.x;
         tel.sy = tel.owner.y;
@@ -2879,16 +3249,67 @@ export class ArenaEngine {
         tel.ty = tel.owner.y;
       }
       if (tel.timer <= 0) {
-        if (tel.owner.alive) this.executeSkill(tel.owner, tel.ev, tel.angle);
+        if (tel.owner.alive) this.executeSkill(tel.owner, tel.ev, tel.angle, tel.segStep || 1);
         st.telegraphs.splice(i, 1);
       }
     }
+
+    const makeArenaSpecialHooks = (m) => ({
+      isAudible: () => m.owner?.isPlayer || this.isNearPlayer(m.x, m.y, 750),
+      moveMinion: (mn, dx, dy) => {
+        mn.x = clamp(mn.x + dx, mn.radius + 14, WORLD_W - mn.radius - 14);
+        mn.y = clamp(mn.y + dy, mn.radius + 14, WORLD_H - mn.radius - 14);
+        this.resolveObstacleCollision(mn);
+      },
+      movePinball: (mn, dx, dy) => {
+        const nx = mn.x + dx;
+        const ny = mn.y + dy;
+        const hitWX = nx <= mn.radius + 14 || nx >= WORLD_W - mn.radius - 14;
+        const hitWY = ny <= mn.radius + 14 || ny >= WORLD_H - mn.radius - 14;
+        const hitObsX = this.collidesAnyObstacle(nx, mn.y, mn.radius);
+        const hitObsY = this.collidesAnyObstacle(mn.x, ny, mn.radius);
+        const bouncedX = hitWX || hitObsX;
+        const bouncedY = hitWY || hitObsY;
+        if (!bouncedX) mn.x = clamp(nx, mn.radius + 14, WORLD_W - mn.radius - 14);
+        if (!bouncedY) mn.y = clamp(ny, mn.radius + 14, WORLD_H - mn.radius - 14);
+        this.resolveObstacleCollision(mn);
+        return { bouncedX, bouncedY };
+      },
+      onHitTarget: (t, dmg, kb, ang, col, mn) => this.applyDamage(mn.owner, t, dmg, kb, ang, col, 'summon'),
+      onFloatText: (x, y, text, bg, size) => st.floatTexts.push({ x, y, text, bg, size, isComicPop: true, tilt: -0.08, life: 0.65, maxLife: 0.65 }),
+      onSpawnSparks: (x, y, col, n) => this.spawnShards(x, y, col, n, 180),
+      onExplosion: (x, y, rad, dmg, mn) => {
+        st.effects.push({ kind: 'starburst', x, y, r: rad, color: mn.color, chroma: mn.chroma, seed: Math.random() * 6, life: 0.3, maxLife: 0.3 });
+        this.spawnShards(x, y, mn.color || '#FFE600', 12, 210);
+        for (const t of st.fighters) {
+          if (!t.alive || t.id === mn.ownerId) continue;
+          if (Math.hypot(t.x - x, t.y - y) <= rad + t.radius) {
+            this.applyDamage(mn.owner, t, dmg, 135, Math.atan2(t.y - y, t.x - x), mn.color, 'summon');
+          }
+        }
+      },
+      onSpawnGear: (gear) => {
+        st.projectiles.push({
+          ...gear,
+          ownerId: m.ownerId,
+          owner: m.owner,
+          visualModel: 'orb',
+          customPolygon: null,
+          sourceType: 'summon',
+          modifier: 'none',
+          hitIds: new Set(),
+        });
+      },
+    });
 
     for (let i = st.minions.length - 1; i >= 0; i--) {
       const m = st.minions[i];
       m.life -= dt;
       m.flash = Math.max(0, m.flash - dt);
       if (m.hp <= 0 || m.life <= 0 || !m.owner.alive) {
+        if (!m.owner.alive || !detonateClockworkBot(m, makeArenaSpecialHooks(m))) {
+          st.effects.push({ kind: 'smoke_puff', x: m.x, y: m.y, dark: true, life: 0.34, maxLife: 0.34 });
+        }
         st.minions.splice(i, 1);
         continue;
       }
@@ -2945,6 +3366,11 @@ export class ArenaEngine {
         }
       }
       if (nearest) {
+        if (m.modifier !== 'mirror' && m.modifier !== 'kamikaze') {
+          const spHooks = makeArenaSpecialHooks(m);
+          if (stepMadDogMinion(m, nearest, dt, spHooks)) continue;
+          if (stepClockworkMinion(m, nearest, dt, spHooks)) continue;
+        }
         const dx = nearest.x - m.x;
         const dy = nearest.y - m.y;
         const dist = Math.hypot(dx, dy) || 1;
@@ -2966,14 +3392,24 @@ export class ArenaEngine {
             m.y = clamp(m.y + (dy / dist) * m.speed * dt, m.radius + 14, WORLD_H - m.radius - 14);
             this.resolveObstacleCollision(m);
           }
+          m.punchAnim = Math.max(0, (m.punchAnim || 0) - dt);
           m.fireCd -= dt;
           if (m.fireCd <= 0 && dist <= m.range + 45) {
             m.fireCd = m.fireInterval;
+            m.punchAnim = 0.22;
             if (this.isNearPlayer(m.x, m.y, 650)) audio.playMinionShot();
             if (m.modifier === 'healer' && m.owner.alive) {
               m.owner.shieldHp = Math.min(180, (m.owner.shieldHp || 0) + 18);
               m.owner.shieldTimer = Math.max(m.owner.shieldTimer || 0, 2.2);
             }
+            const mShotFx =
+              m.fxStyle === 'mad_dogs'
+                ? 'mad_dog_fang'
+                : m.fxStyle === 'tail_cannon'
+                ? 'tail_cannon_shell'
+                : m.fxStyle === 'clockwork_bot'
+                ? 'clockwork_gear'
+                : '';
             st.projectiles.push({
               ownerId: m.ownerId,
               owner: m.owner,
@@ -2982,12 +3418,14 @@ export class ArenaEngine {
               vx: Math.cos(m.angle) * 520,
               vy: Math.sin(m.angle) * 520,
               angle: m.angle,
-              radius: 5.5,
+              radius: m.fxStyle === 'tail_cannon' ? 8 : 6,
               damage: m.damage,
               knockback: 42,
               color: m.color,
+              chroma: m.chroma,
               visualModel: 'orb',
               customPolygon: null,
+              fxStyle: mShotFx,
               sourceType: 'summon',
               modifier: 'none',
               bouncesLeft: 0,
@@ -3034,7 +3472,12 @@ export class ArenaEngine {
 
       const hitWallX = pr.x < 12 || pr.x > WORLD_W - 12;
       const hitWallY = pr.y < 12 || pr.y > WORLD_H - 12;
-      const hitObs = this.collidesAnyObstacle(pr.x, pr.y, pr.radius * 0.8);
+      const hitObsObj = pr.pierceWalls ? null : this.findHitObstacle(pr.x, pr.y, pr.radius * 0.8);
+      const hitObs = Boolean(hitObsObj);
+      if (hitObsObj) {
+        damageObstacleVisual(hitObsObj, pr.x, pr.y);
+        this.spawnShards(pr.x, pr.y, '#D5CFC5', 4, 140);
+      }
       if (hitWallX || hitWallY || hitObs) {
         if ((pr.bouncesLeft || 0) > 0) {
           pr.bouncesLeft -= 1;
@@ -3131,18 +3574,15 @@ export class ArenaEngine {
       const hitWall = th.x < 16 || th.x > WORLD_W - 16 || th.y < 16 || th.y > WORLD_H - 16 || this.collidesAnyObstacle(th.x, th.y, th.radius * 0.55);
       if (hitWall) {
         if (th.modifier === 'wallZip') {
-          if (th.owner.isPlayer || this.isNearPlayer(th.owner.x, th.owner.y, 850)) audio.playChainLatch();
+          if (th.owner.isPlayer || this.isNearPlayer(th.owner.x, th.owner.y, 850)) audio.playOdmLatch();
           const zx = clamp(th.x - Math.cos(th.angle) * (th.owner.radius + 14), th.owner.radius + 18, WORLD_W - th.owner.radius - 18);
           const zy = clamp(th.y - Math.sin(th.angle) * (th.owner.radius + 14), th.owner.radius + 18, WORLD_H - th.owner.radius - 18);
-          for (let g = 0; g < 3; g++) {
-            const t = g / 3;
-            st.afterimages.push({ x: th.owner.x + (zx - th.owner.x) * t, y: th.owner.y + (zy - th.owner.y) * t, angle: th.angle, pure: true, life: 0.28, maxLife: 0.28 });
-          }
-          st.effects.push({ kind: 'dash', sx: th.owner.x, sy: th.owner.y, ex: zx, ey: zy, width: 10, color: th.color, pure: true, life: 0.26, maxLife: 0.26 });
-          th.owner.x = zx;
-          th.owner.y = zy;
-          this.resolveObstacleCollision(th.owner);
-          st.floatTexts.push({ x: th.owner.x, y: th.owner.y - 36, text: '💨 立體機動!!', bg: COMIC_PALETTE.cyan, size: 14, isComicPop: true, tilt: -0.08, life: 0.72, maxLife: 0.72 });
+          st.effects.push({ kind: 'smoke_puff', x: th.x, y: th.y, life: 0.3, maxLife: 0.3 });
+          this.spawnShards(th.x, th.y, '#FFFFFF', 7, 170);
+          st.effects.push({ kind: th.fxStyle === 'odm_grapple' ? 'odm_zip' : 'dash', sx: th.owner.x, sy: th.owner.y, ex: zx, ey: zy, width: 10, color: th.color, chroma: th.chroma, pure: true, life: 0.38, maxLife: 0.38 });
+          startDashMotion(th.owner, th.owner.x, th.owner.y, zx, zy, { duration: 0.16, fxStyle: 'odm_grapple', pure: true });
+          if (th.owner.isPlayer) applyCameraKick(st, th.angle, 4.2);
+          st.floatTexts.push({ x: zx, y: zy - 36, text: '立體機動!!', bg: COMIC_PALETTE.cyan, size: 15, isComicPop: true, tilt: -0.08, life: 0.75, maxLife: 0.75 });
         } else {
           this.spawnShards(th.x, th.y, th.color, 6, 150);
         }
@@ -3170,17 +3610,25 @@ export class ArenaEngine {
                 if (th.owner.isPlayer || target.isPlayer || this.isNearPlayer(th.owner.x, th.owner.y, 900)) audio.playClapSwap();
                 const ox = th.owner.x;
                 const oy = th.owner.y;
-                th.owner.x = target.x;
-                th.owner.y = target.y;
+                const tx0 = target.x;
+                const ty0 = target.y;
+                st.afterimages.push({ x: ox, y: oy, angle: th.owner.angle, pure: true, chroma: th.chroma, segIdx: 0, life: 0.22, maxLife: 0.22 });
+                st.afterimages.push({ x: tx0, y: ty0, angle: target.angle, pure: true, chroma: th.chroma, segIdx: 1, life: 0.22, maxLife: 0.22 });
+                th.owner.x = tx0;
+                th.owner.y = ty0;
                 target.x = ox;
                 target.y = oy;
                 this.resolveObstacleCollision(th.owner);
                 this.resolveObstacleCollision(target);
-                st.effects.push({ kind: 'swap_clap', sx: ox, sy: oy, ex: th.owner.x, ey: th.owner.y, color: th.color, life: 0.38, maxLife: 0.38 });
-                st.floatTexts.push({ x: th.owner.x, y: th.owner.y - 42, text: '👏 不義遊戲!!', bg: '#9B4DFF', size: 16, isComicPop: true, tilt: -0.08, life: 0.85, maxLife: 0.85 });
+                st.effects.push({ kind: 'swap_clap', sx: ox, sy: oy, ex: th.owner.x, ey: th.owner.y, color: th.color, chroma: th.chroma, life: 0.44, maxLife: 0.44 });
+                st.floatTexts.push({ x: th.owner.x, y: th.owner.y - 42, text: 'CLAP!', bg: '#9B4DFF', size: 16, isComicPop: true, tilt: -0.08, life: 0.78, maxLife: 0.78 });
                 if (th.owner.isPlayer || target.isPlayer) this.triggerComicImpact(55, th.angle, false);
               } else {
-                if (th.owner.isPlayer || target.isPlayer || this.isNearPlayer(target.x, target.y, 850)) audio.playChainLatch();
+                if (th.owner.isPlayer || target.isPlayer || this.isNearPlayer(target.x, target.y, 850)) {
+                  if (th.fxStyle === 'shadow_bind') audio.playShadowBind();
+                  else if (!th.fxStyle) audio.playHeavyChainDrag();
+                  else audio.playChainLatch();
+                }
                 const pdx = th.owner.x - target.x;
                 const pdy = th.owner.y - target.y;
                 const pDist = Math.hypot(pdx, pdy) || 1;
@@ -3194,7 +3642,11 @@ export class ArenaEngine {
                   target.y = ny;
                 }
                 target.slowTimer = Math.max(target.slowTimer || 0, 0.4);
-                st.floatTexts.push({ x: target.x, y: target.y - 38, text: th.fxStyle === 'shadow_bind' ? '🌑 影子束縛!!' : '⛓ HOOKED!!', bg: COMIC_PALETTE.yellow, size: 15, isComicPop: true, tilt: -0.08, life: 0.75, maxLife: 0.75 });
+                if (th.fxStyle === 'shadow_bind') {
+                  st.effects.push({ kind: 'shadow_bind_hit', sx: th.owner.x, sy: th.owner.y, ex: target.x, ey: target.y, life: 0.48, maxLife: 0.48 });
+                }
+                const latchLabel = th.fxStyle === 'shadow_bind' ? '影子模仿術!!' : th.fxStyle === 'kurapika_chain' ? '律法鎖鏈!!' : 'HOOKED!!';
+                st.floatTexts.push({ x: target.x, y: target.y - 38, text: latchLabel, bg: COMIC_PALETTE.yellow, size: 15, isComicPop: true, tilt: -0.08, life: 0.78, maxLife: 0.78 });
                 if (th.modifier === 'soulBind') {
                   st.soulBinds.push({
                     owner: th.owner,
@@ -3205,6 +3657,7 @@ export class ArenaEngine {
                     ty: target.y,
                     maxDist: 205,
                     color: th.color,
+                    fxStyle: th.fxStyle || '',
                     life: th.bindDuration,
                     maxLife: th.bindDuration,
                   });
@@ -3238,7 +3691,7 @@ export class ArenaEngine {
       if (dist > sb.maxDist + 34) {
         if (sb.owner.isPlayer || sb.target.isPlayer) audio.playChainSnap();
         this.spawnShards(sb.target.x, sb.target.y, '#FF1E6E', 16, 230);
-        st.floatTexts.push({ x: sb.target.x, y: sb.target.y - 42, text: '⛓ 斷鏈爆裂 +38!!', bg: '#FF1E6E', size: 15, isComicPop: true, tilt: -0.08, life: 0.85, maxLife: 0.85 });
+        st.floatTexts.push({ x: sb.target.x, y: sb.target.y - 42, text: '斷鏈爆裂 +38!!', bg: '#FF1E6E', size: 15, isComicPop: true, tilt: -0.08, life: 0.85, maxLife: 0.85 });
         this.applyDamage(sb.owner, sb.target, 38, 135, Math.atan2(dy, dx), '#FF1E6E', 'projectile');
         st.soulBinds.splice(i, 1);
         continue;
@@ -3252,6 +3705,10 @@ export class ArenaEngine {
     for (let i = st.muzzleFlashes.length - 1; i >= 0; i--) {
       st.muzzleFlashes[i].life -= dt;
       if (st.muzzleFlashes[i].life <= 0) st.muzzleFlashes.splice(i, 1);
+    }
+    updateBattlefieldDecals(st.decals, dt);
+    for (const obs of st.obstacles || []) {
+      if (obs.shakeTimer > 0) obs.shakeTimer = Math.max(0, obs.shakeTimer - dt);
     }
     for (let i = st.scorchMarks.length - 1; i >= 0; i--) {
       st.scorchMarks[i].life -= dt;
@@ -3298,14 +3755,18 @@ export class ArenaEngine {
     ctx.fillStyle = '#DDD7CC';
     ctx.fillRect(0, 0, w, h);
 
-    const shakeX = (st.shake > 0.1 ? (Math.random() - 0.5) * st.shake * 1.8 : 0) + st.shakeDirX;
-    const shakeY = (st.shake > 0.1 ? (Math.random() - 0.5) * st.shake * 1.8 : 0) + st.shakeDirY;
+    const shakeScale = getScreenShakeScale();
+    const rawShakeX = (st.shake > 0.1 ? (Math.random() - 0.5) * Math.min(7, st.shake) * 0.9 : 0) + st.shakeDirX;
+    const rawShakeY = (st.shake > 0.1 ? (Math.random() - 0.5) * Math.min(7, st.shake) * 0.9 : 0) + st.shakeDirY;
+    const shakeX = clamp(rawShakeX, -4.5, 4.5) * shakeScale + (st.camKickX || 0);
+    const shakeY = clamp(rawShakeY, -4.5, 4.5) * shakeScale + (st.camKickY || 0);
     const zoom = st.finishCam ? 1 + (1 - st.finishCam.timer / st.finishCam.maxTimer) * 0.22 : 1;
     ctx.translate(w / 2, h / 2);
     if (zoom !== 1) ctx.scale(zoom, zoom);
     ctx.translate(-st.camera.x + shakeX, -st.camera.y + shakeY);
 
     drawThemedMapBackdrop(ctx, WORLD_W, WORLD_H, st.mapId || 'arena');
+    drawBattlefieldDecals(ctx, st.decals);
     for (const sc of st.scorchMarks) {
       if (sc.fxStyle === 'table_flip') drawComicTableCrater(ctx, sc);
       else drawComicScorch(ctx, sc);
@@ -3349,24 +3810,48 @@ export class ArenaEngine {
     for (const tel of st.telegraphs) {
       const progress = clamp(1 - tel.timer / tel.duration, 0, 1);
       if (tel.kind === 'aoe') drawComicHalftoneTelegraph(ctx, tel.tx, tel.ty, tel.radius, progress);
-      else drawComicLineTelegraph(ctx, tel.sx, tel.sy, tel.tx, tel.ty, tel.width, progress);
+      else drawComicLineTelegraph(ctx, tel.sx, tel.sy, tel.tx, tel.ty, tel.width, progress, tel.fxStyle || '');
     }
     renderUltimateTelegraphLayer(ctx, st);
 
-    for (const ai of st.afterimages) drawComicChromaticGhost(ctx, ai, drawStandardFighter);
+    // MOBA Mobile Touch Drag-to-Aim Live Skill Range & Landing Prediction!
+    if (this.touchAimPreview && st.player && st.player.alive && !st.matchOver) {
+      const tp = this.touchAimPreview;
+      const aimA = tp.angle != null ? tp.angle : st.player.angle;
+      const aimD = 90 + (tp.distRatio || 0.72) * 290;
+      const tx = st.player.x + Math.cos(aimA) * aimD;
+      const ty = st.player.y + Math.sin(aimA) * aimD;
+      if (tp.actionKey === 'ult') {
+        drawUltimateGhostPreview(ctx, st.player.x, st.player.y, tx, ty, st.player.ultEval || evaluateUltimate(DEFAULT_ULTIMATE), 0.92, tp.cancelled);
+      } else if (typeof tp.actionKey === 'number' && st.player.skillEvals?.[tp.actionKey]) {
+        ctx.save();
+        if (tp.cancelled) ctx.filter = 'hue-rotate(140deg) saturate(1.8)';
+        drawSkillGhostPreview(ctx, st.player.x, st.player.y, tx, ty, st.player.skillEvals[tp.actionKey], 0.92);
+        ctx.restore();
+      }
+    }
+
+    for (const ai of st.afterimages) drawComicChromaticGhost(ctx, ai, drawStandardFighter, st.elapsed);
 
     for (const ef of st.effects) {
       const alpha = clamp(ef.life / ef.maxLife, 0, 1);
-      if (ef.kind === 'starburst') drawComicStarburst(ctx, ef.x, ef.y, ef.r, ef.color, alpha, ef.seed);
-      else if (ef.kind === 'shield_wave') drawComicShieldWave(ctx, ef.x, ef.y, ef.r, ef.color, alpha);
-      else if (ef.kind === 'beam') drawComicBeam(ctx, ef);
-      else if (ef.kind === 'serious_punch') drawComicSeriousPunch(ctx, ef);
-      else if (ef.kind === 'thunder_dash') drawComicThunderDash(ctx, ef);
-      else if (ef.kind === 'instant_tp') drawComicInstantTp(ctx, ef);
+      const efColor = ef.chroma ? resolveChromaColor(ef.chroma, ef.color, st.elapsed, ef.seed || 0) : ef.color;
+      if (ef.kind === 'starburst') drawComicStarburst(ctx, ef.x, ef.y, ef.r, efColor, alpha, ef.seed);
+      else if (ef.kind === 'shield_wave') drawComicShieldWave(ctx, ef.x, ef.y, ef.r, efColor, alpha);
+      else if (ef.kind === 'beam') drawComicBeam(ctx, { ...ef, color: efColor });
+      else if (ef.kind === 'serious_punch') drawComicSeriousPunch(ctx, { ...ef, color: efColor });
+      else if (ef.kind === 'thunder_dash') drawComicThunderDash(ctx, { ...ef, color: efColor }, st.elapsed);
+      else if (ef.kind === 'instant_tp') drawComicInstantTp(ctx, { ...ef, color: efColor }, st.elapsed);
       else if (ef.kind === 'smoke_puff') drawComicSmokePuff(ctx, ef);
-      else if (ef.kind === 'melee_slash') drawMeleeSlashFx(ctx, ef, st.elapsed);
-      else if (ef.kind === 'swap_clap') drawSwapClapFx(ctx, ef);
-      else drawComicDashTrail(ctx, ef);
+      else if (ef.kind === 'awaken_pillar') drawAwakenPillarFx(ctx, ef);
+      else if (ef.kind === 'melee_clash') drawMeleeClashFx(ctx, ef);
+      else if (ef.kind === 'cross_slash') drawComicCrossSlash(ctx, ef, st.elapsed);
+      else if (ef.kind === 'deflect_star') drawComicDeflectStar(ctx, ef);
+      else if (ef.kind === 'melee_slash') drawMeleeSlashFx(ctx, { ...ef, color: efColor }, st.elapsed);
+      else if (ef.kind === 'swap_clap') drawSwapClapFx(ctx, { ...ef, color: efColor });
+      else if (ef.kind === 'odm_zip') drawOdmZipFx(ctx, { ...ef, color: efColor });
+      else if (ef.kind === 'shadow_bind_hit') drawShadowBindHitFx(ctx, ef);
+      else drawComicDashTrail(ctx, ef, st.elapsed);
     }
     for (const sb of st.soulBinds || []) drawSoulBindLink(ctx, sb, st.elapsed);
     for (const th of st.tethers || []) drawTetherChain(ctx, th, st.elapsed);
@@ -3400,6 +3885,16 @@ export class ArenaEngine {
         isEnemy: !f.isPlayer,
         squashX: f.squashX || 1,
         squashY: f.squashY || 1,
+        leanAngle: f.leanAngle || 0,
+        spinAngle: f.spinAngle || 0,
+        dashDragX: f.dashDragX || 0,
+        dashDragY: f.dashDragY || 0,
+        recoilX: f.recoilX || 0,
+        recoilY: f.recoilY || 0,
+        chargeVibe: f.chargeVibe || 0,
+        shieldPopScale: getShieldPopScale(f),
+        shieldHitTimer: f.shieldHitTimer || 0,
+        shieldHitAngle: f.shieldHitAngle || 0,
         moving: Math.hypot(f.vx || 0, f.vy || 0) > 40,
         walkPhase: f.walkPhase || 0,
         expression: f.expr || 'idle',
@@ -3408,8 +3903,30 @@ export class ArenaEngine {
         dashCharges: f.isPlayer ? dashCharges : 0,
         dashMaxCharges: f.isPlayer ? dashMaxCharges : 0,
       });
+      if (f.shieldHp > 0 && f.shieldChroma) {
+        const sc = resolveChromaColor(f.shieldChroma, COMIC_PALETTE.cyan, st.elapsed, 0);
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(f.x, f.y, f.radius + 9, 0, Math.PI * 2);
+        ctx.strokeStyle = COMIC_PALETTE.ink;
+        ctx.lineWidth = 3.0;
+        ctx.stroke();
+        ctx.strokeStyle = sc;
+        ctx.lineWidth = 1.8;
+        ctx.stroke();
+        ctx.restore();
+      }
       if ((f.awakenTimer || 0) > 0) {
         drawUltAwakenAura(ctx, f.x, f.y, f.radius, st.elapsed);
+      }
+      if (f.meleeCharge) {
+        drawMeleeChargeOverlay(ctx, f.x, f.y, f.angle, f.meleeCharge, st.elapsed);
+      }
+      if ((f.hakiStacks || 0) > 0) {
+        drawHakiPips(ctx, f.x, f.y, f.hakiStacks, st.elapsed);
+      }
+      if ((st.timeStops || []).some((tz) => tz.ownerId !== f.id && Math.hypot(f.x - tz.x, f.y - tz.y) <= tz.radius + f.radius)) {
+        drawTimeFreezeBrackets(ctx, f.x, f.y, f.radius);
       }
       if ((f.spawnInvuln || 0) > 0) {
         ctx.save();
@@ -3464,20 +3981,29 @@ export class ArenaEngine {
     }
 
     renderUltimateTopLayer(ctx, st, WORLD_W, WORLD_H, (id) => st.fighters.find((ft) => ft.id === id));
-    for (const mf of st.muzzleFlashes) drawComicMuzzleFlash(ctx, mf);
-    for (const pr of st.projectiles) {
-      if (pr.isSwordWave) drawSwordWaveProjectile(ctx, pr);
-      else if (!drawAnimeProjectile(ctx, pr, st.elapsed)) {
-        drawSkillProjectile(ctx, pr.x, pr.y, pr.angle || 0, pr.radius, pr.color, pr.visualModel, pr.customPolygon);
+    for (const mf of st.muzzleFlashes) drawComicMuzzleFlash(ctx, mf, st.elapsed);
+    for (let pi = 0; pi < st.projectiles.length; pi++) {
+      const pr = st.projectiles[pi];
+      const liveCol = pr.chroma ? resolveChromaColor(pr.chroma, pr.color, st.elapsed, pi) : pr.color;
+      if (pr.isSwordWave) drawSwordWaveProjectile(ctx, { ...pr, color: liveCol });
+      else if (!drawAnimeProjectile(ctx, { ...pr, color: liveCol }, st.elapsed)) {
+        drawSkillProjectile(ctx, pr.x, pr.y, pr.angle || 0, pr.radius, liveCol, pr.visualModel, pr.customPolygon);
       }
     }
-    for (const g of st.grenades) {
-      if (!drawAnimeGrenade(ctx, g, st.elapsed)) drawThrownGrenade(ctx, g);
+    for (let gi = 0; gi < st.grenades.length; gi++) {
+      const g = st.grenades[gi];
+      const gCol = g.chroma ? resolveChromaColor(g.chroma, g.color, st.elapsed, gi) : g.color;
+      if (!drawAnimeGrenade(ctx, { ...g, color: gCol }, st.elapsed)) drawThrownGrenade(ctx, { ...g, color: gCol });
     }
     for (const pt of st.particles) drawComicShard(ctx, pt);
     for (const ft of st.floatTexts) drawComicFloatText(ctx, ft);
 
     ctx.restore();
+
+    // Player-Only Comic Combo Badge (Right-Mid Fixed Area — Never Blocks Combat!)
+    if (!st.matchOver && st.playerCombo) {
+      drawPlayerComboHud(ctx, w, h, st.playerCombo, st.elapsed);
+    }
 
     // Top-right minimal auto-fading Kill Feed (max 3 entries, tucked cleanly under ESC button)
     st.killFeed.slice(0, 3).forEach((entry, idx) => {
@@ -3527,7 +4053,7 @@ export class ArenaEngine {
       ctx.fillStyle = '#FF1E6E';
       ctx.font = '900 18px Impact, "Arial Black", "Noto Sans TC", sans-serif';
       ctx.textAlign = 'center';
-      ctx.fillText(`💀 陣亡！${rem.toFixed(1)} 秒後重返熱區`, w / 2, by + 26);
+      ctx.fillText(`陣亡！${rem.toFixed(1)} 秒後重返熱區`, w / 2, by + 26);
 
       ctx.fillStyle = '#E2DDD5';
       ctx.fillRect(bx + 18, by + 40, bw - 36, 14);
@@ -3562,16 +4088,10 @@ export class ArenaEngine {
       ctx.restore();
     }
 
-    // Finish Cam Manga Concentration Speed Lines + Dramatic KO Banner!
-    if (st.finishCam) {
-      drawFinishCamOverlay(ctx, w, h, 1 - st.finishCam.timer / st.finishCam.maxTimer, st.finishCam.koWord);
-    }
-
     // Freeze-frame comic halftone backdrop when match is over
     if (st.matchOver) drawFreezeComicBackdrop(ctx, w, h);
 
     renderUltimateOverlay(ctx, w, h, st);
-    if (st.impactFrameTimer > 0) drawComicImpactFrame(ctx, w, h);
   }
 
   renderMiniMap(ctx, canvasW, canvasH) {
@@ -3679,12 +4199,12 @@ export class ArenaEngine {
     if (st.koth?.enabled) {
       this.hud.zoneLabel.classList.remove('hidden');
       this.hud.zoneLabel.textContent = st.koth.overtime
-        ? '⚡ 延長加時!'
-        : `🏁 剩餘 ${Math.max(0, Math.ceil(st.koth.timeLeft ?? 90))}s`;
+        ? '延長加時!'
+        : `熱區剩餘 ${Math.max(0, Math.ceil(st.koth.timeLeft ?? 90))}s`;
     } else {
       const outOfZone = Math.hypot(p.x - st.zone.x, p.y - st.zone.y) > st.zone.radius;
       this.hud.zoneLabel.classList.toggle('hidden', !outOfZone && st.elapsed < (st.zone.shrinkDelay || 8));
-      this.hud.zoneLabel.textContent = outOfZone ? '⚠ 毒圈外!' : '縮圈中';
+      this.hud.zoneLabel.textContent = outOfZone ? '毒圈外!' : '縮圈中';
     }
 
     const hpPct = clamp(p.hp / p.maxHp, 0, 1);

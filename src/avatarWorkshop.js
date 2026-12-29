@@ -314,7 +314,7 @@ export class AvatarWorkshopController {
     // 1. 6 One-Click High-Contrast Themes
     const themeSec = document.createElement('div');
     themeSec.className = 'av-color-section';
-    themeSec.innerHTML = '<div class="av-color-title">⚡ 一鍵高對比撞色主題</div><div class="av-theme-grid"></div>';
+    themeSec.innerHTML = '<div class="av-color-title">一鍵高對比撞色主題</div><div class="av-theme-grid"></div>';
     const themeGrid = themeSec.querySelector('.av-theme-grid');
     AVATAR_THEMES.forEach((th) => {
       const btn = document.createElement('button');

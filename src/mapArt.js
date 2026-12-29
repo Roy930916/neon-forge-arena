@@ -1,7 +1,7 @@
 // mapArt.js — Cached Offscreen Comic Cel-Shaded Stage Backdrops + 9 Signature Themed Obstacle Renderers
 // Every map floor & scenic mural is pre-rendered once to an offscreen canvas (0.1ms blit per frame -> locked 60 FPS!)
 
-import { COMIC_PALETTE, getComicPatterns } from './comicFx.js';
+import { COMIC_PALETTE, drawObstacleDamageCracks, getComicPatterns } from './comicFx.js';
 
 const backdropCache = new Map();
 
@@ -500,8 +500,8 @@ function paintFoundryBackdrop(ctx, w, h, pats) {
   ctx.textAlign = 'center';
   ctx.fillText('BLAST BAY // 03', w / 2, h / 2 + 14);
   ctx.font = '900 24px Impact, "Arial Black", sans-serif';
-  ctx.fillText('⚠ SECTOR-W', 220, 195);
-  ctx.fillText('⚠ SECTOR-E', w - 220, 195);
+  ctx.fillText('SECTOR-W // CAUTION', 220, 195);
+  ctx.fillText('SECTOR-E // CAUTION', w - 220, 195);
   ctx.fillText('HIGH HEAT', 220, h - 180);
   ctx.fillText('HIGH HEAT', w - 220, h - 180);
   ctx.restore();
@@ -527,6 +527,14 @@ export function drawThemedMapBackdrop(ctx, w, h, mapId = 'arena') {
     backdropCache.set(key, offscreen);
   }
   ctx.drawImage(offscreen, 0, 0);
+  // Subtle heavy comic cardstock paper grain overlay (4% opacity, cached offscreen)
+  const pats = getComicPatterns(ctx);
+  if (pats.paperGrain) {
+    ctx.save();
+    ctx.fillStyle = pats.paperGrain;
+    ctx.fillRect(0, 0, w, h);
+    ctx.restore();
+  }
 }
 
 /**
@@ -538,6 +546,10 @@ export function drawThemedObstacle(ctx, obs, elapsed = 0) {
   const depth = 10;
 
   ctx.save();
+  if ((obs.shakeTimer || 0) > 0) {
+    const mag = Math.min(1, obs.shakeTimer / 0.14) * 3.8;
+    ctx.translate((Math.random() - 0.5) * mag * 2, (Math.random() - 0.5) * mag * 2);
+  }
   // Hard unfeathered comic drop shadow
   ctx.fillStyle = COMIC_PALETTE.shadow;
   ctx.fillRect(x + 9, y + 9, w, h);
@@ -818,5 +830,6 @@ export function drawThemedObstacle(ctx, obs, elapsed = 0) {
     ctx.strokeRect(x, y, w, h - depth);
   }
 
+  drawObstacleDamageCracks(ctx, obs);
   ctx.restore();
 }

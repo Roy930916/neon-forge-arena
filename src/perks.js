@@ -3,7 +3,7 @@
 export const PERK_CATALOG = [
   {
     id: 'golden_clutch',
-    icon: '✨',
+    icon: 'spark',
     name: '殘血金身',
     tag: '逆轉保命',
     color: '#FFE600',
@@ -11,7 +11,7 @@ export const PERK_CATALOG = [
   },
   {
     id: 'ricochet_plus',
-    icon: '🪩',
+    icon: 'projectile',
     name: '彈牆加碼',
     tag: '彈道強化',
     color: '#00D4FF',
@@ -19,7 +19,7 @@ export const PERK_CATALOG = [
   },
   {
     id: 'ult_overdrive',
-    icon: '⚡',
+    icon: 'ult',
     name: '大招超頻',
     tag: '必殺加速',
     color: '#FF1E6E',
@@ -27,7 +27,7 @@ export const PERK_CATALOG = [
   },
   {
     id: 'dash_turbo',
-    icon: '💨',
+    icon: 'dash',
     name: '瞬步加長',
     tag: '機動強化',
     color: '#B8FF00',
@@ -35,7 +35,7 @@ export const PERK_CATALOG = [
   },
   {
     id: 'vamp_fang',
-    icon: '🩸',
+    icon: 'fire',
     name: '嗜血反擊',
     tag: '吸血續戰',
     color: '#FF3B30',
@@ -43,7 +43,7 @@ export const PERK_CATALOG = [
   },
   {
     id: 'titan_armor',
-    icon: '🛡️',
+    icon: 'shield',
     name: '鋼鐵巨神',
     tag: '坦度強化',
     color: '#1D5BFF',
@@ -51,7 +51,7 @@ export const PERK_CATALOG = [
   },
   {
     id: 'rapid_reload',
-    icon: '⏱️',
+    icon: 'clock',
     name: '極速裝填',
     tag: '全技加速',
     color: '#9B4DFF',
@@ -59,7 +59,7 @@ export const PERK_CATALOG = [
   },
   {
     id: 'bomb_revenge',
-    icon: '💣',
+    icon: 'aoe',
     name: '挨打掉雷',
     tag: '反咬陷阱',
     color: '#FF6B00',
@@ -67,7 +67,7 @@ export const PERK_CATALOG = [
   },
   {
     id: 'giant_bullets',
-    icon: '🔴',
+    icon: 'target',
     name: '巨彈壓境',
     tag: '範圍暴力',
     color: '#FF1E6E',
@@ -75,7 +75,7 @@ export const PERK_CATALOG = [
   },
   {
     id: 'speed_demon',
-    icon: '👟',
+    icon: 'run',
     name: '鬼步護甲',
     tag: '開局壓制',
     color: '#00D4FF',

@@ -8,6 +8,7 @@ import {
   computeGrenadeFalloff,
   evaluateSkill,
   evaluateUltimate,
+  isInsideMeleeShape,
 } from '../src/balance.js';
 import { WORLD_H, WORLD_W, getMapConfig } from '../src/maps.js';
 import { sanitizeAvatar } from '../src/avatar.js';
@@ -369,7 +370,7 @@ export class GameRoom {
     f.ultEnergy = 0;
     f.spawnInvuln = 0;
 
-    this.pendingEvents.push({ kind: 'ult_cutin', casterId: f.id, casterName: f.name, title: `${ev.def.icon} ${ev.def.name}!!`, color: ev.def.color });
+    this.pendingEvents.push({ kind: 'ult_cutin', ultType: u.type, casterId: f.id, casterName: f.name, title: `${ev.def.icon} ${ev.def.name}!!`, color: ev.def.color });
     const st = this.state;
 
     if (u.type === 'kame_beam') {
@@ -381,8 +382,8 @@ export class GameRoom {
       st.timeStops.push({ ownerId: f.id, owner: f, x: f.x, y: f.y, radius: ph.stopRadius, finishDamage: ph.stopFinishDamage, isUlt: true, life: ph.stopDuration, maxLife: ph.stopDuration });
       this.pendingEvents.push({ kind: 'timestop', x: Math.round(f.x), y: Math.round(f.y) });
     } else if (u.type === 'serious_punch') {
-      f.castLock = Math.max(f.castLock, 0.45);
-      st.ultTelegraphs.push({ ownerId: f.id, owner: f, ultType: 'serious_punch', sx: f.x, sy: f.y, angle, width: ph.punchWidth, length: ph.punchLength, timer: 0.45, duration: 0.45, ev });
+      f.castLock = Math.max(f.castLock, 0.5);
+      st.ultTelegraphs.push({ ownerId: f.id, owner: f, ultType: 'serious_punch', sx: f.x, sy: f.y, angle, width: ph.punchWidth, length: ph.punchLength, coneHalfAngle: ph.punchConeHalfAngle || 0.44, coreRange: ph.punchCoreRange || 235, timer: 0.5, duration: 0.5, ev });
     } else if (u.type === 'meteor_drop') {
       st.ultMeteors.push({ ownerId: f.id, owner: f, tx: clamp(tx, 64, WORLD_W - 64), ty: clamp(ty, 64, WORLD_H - 64), radius: ph.meteorRadius, damage: ph.meteorDamage, craterDuration: ph.craterDuration, timer: ph.meteorDelay, duration: ph.meteorDelay });
     } else if (u.type === 'super_awaken') {
@@ -742,19 +743,11 @@ export class GameRoom {
       const isWhirl = s.modifier === 'whirlwind';
       const r = Math.round(ev.physics.meleeRadius * (isWhirl ? 1.12 : 1));
       const arc = isWhirl ? Math.PI * 2 : ev.physics.meleeArc;
+      const shape = s.meleeShape || 'cone';
       fighter.meleeFlip = -(fighter.meleeFlip || 1);
-      this.pendingEvents.push({ kind: 'melee_slash', x: Math.round(fighter.x), y: Math.round(fighter.y), angle, radius: r, arc, color: s.color, fxStyle: s.fxStyle || '', whirlwind: isWhirl, flipDir: fighter.meleeFlip, heavy: clamp(s.damage / 90, 0.2, 1) });
+      this.pendingEvents.push({ kind: 'melee_slash', x: Math.round(fighter.x), y: Math.round(fighter.y), angle, radius: r, arc, meleeShape: shape, color: s.color, fxStyle: s.fxStyle || '', whirlwind: isWhirl, flipDir: fighter.meleeFlip, heavy: clamp(s.damage / 90, 0.2, 1) });
 
-      const inCone = (tx, ty, tr) => {
-        const dx = tx - fighter.x;
-        const dy = ty - fighter.y;
-        if (Math.hypot(dx, dy) > r + tr) return false;
-        if (isWhirl) return true;
-        let da = Math.atan2(dy, dx) - angle;
-        while (da > Math.PI) da -= Math.PI * 2;
-        while (da < -Math.PI) da += Math.PI * 2;
-        return Math.abs(da) <= arc * 0.54;
-      };
+      const inCone = (tx, ty, tr) => isInsideMeleeShape(fighter.x, fighter.y, angle, r, arc, shape, isWhirl, tx, ty, tr);
 
       for (let pi = st.projectiles.length - 1; pi >= 0; pi--) {
         const pr = st.projectiles[pi];
@@ -1317,18 +1310,37 @@ export class GameRoom {
         if (ut.ultType === 'kame_beam') {
           st.ultBeams.push({ ownerId: ut.ownerId, owner: ut.owner, angle: ut.angle, width: ph.beamWidth, tickDamage: ph.beamTickDamage, tickAccum: 0, life: ph.beamDuration, maxLife: ph.beamDuration, color: ut.ev.def.color });
         } else if (ut.ultType === 'serious_punch') {
-          const ex = clamp(ut.sx + Math.cos(ut.angle) * ph.punchLength, 20, WORLD_W - 20);
-          const ey = clamp(ut.sy + Math.sin(ut.angle) * ph.punchLength, 20, WORLD_H - 20);
-          this.pendingEvents.push({ kind: 'dash', fxStyle: 'serious_punch', sx: Math.round(ut.sx), sy: Math.round(ut.sy), ex: Math.round(ex), ey: Math.round(ey), angle: ut.angle, width: ph.punchWidth, color: '#FF3B30', pure: false });
-          const vx = ex - ut.sx;
-          const vy = ey - ut.sy;
-          const lenSq = vx * vx + vy * vy || 1;
+          const len = ut.length || ph.punchLength || 760;
+          const ha = ut.coneHalfAngle || ph.punchConeHalfAngle || 0.44;
+          const coreR = ut.coreRange || ph.punchCoreRange || 235;
+          const ex = clamp(ut.sx + Math.cos(ut.angle) * len, 20, WORLD_W - 20);
+          const ey = clamp(ut.sy + Math.sin(ut.angle) * len, 20, WORLD_H - 20);
+          this.pendingEvents.push({ kind: 'dash', fxStyle: 'serious_punch', sx: Math.round(ut.sx), sy: Math.round(ut.sy), ex: Math.round(ex), ey: Math.round(ey), angle: ut.angle, length: len, coneHalfAngle: ha, width: ph.punchWidth, color: '#FF3B30', pure: false });
+          const inMegaCone = (tx, ty, tr) => {
+            const dx = tx - ut.sx;
+            const dy = ty - ut.sy;
+            const d = Math.hypot(dx, dy);
+            if (d > len + tr) return { hit: false, d };
+            let da = Math.atan2(dy, dx) - ut.angle;
+            while (da > Math.PI) da -= Math.PI * 2;
+            while (da < -Math.PI) da += Math.PI * 2;
+            return { hit: Math.abs(da) <= ha + 0.08, d };
+          };
+          for (let pi = st.projectiles.length - 1; pi >= 0; pi--) {
+            if (st.projectiles[pi].ownerId !== ut.ownerId && inMegaCone(st.projectiles[pi].x, st.projectiles[pi].y, st.projectiles[pi].radius + 10).hit) {
+              st.projectiles.splice(pi, 1);
+            }
+          }
           for (const target of st.fighters) {
             if (!target.alive || target.id === ut.ownerId) continue;
-            const t = clamp(((target.x - ut.sx) * vx + (target.y - ut.sy) * vy) / lenSq, 0, 1);
-            if (Math.hypot(target.x - (ut.sx + vx * t), target.y - (ut.sy + vy * t)) <= ph.punchWidth * 0.65 + target.radius) {
-              this.applyDamageToFighter(ut.owner, target, ph.punchDamage, ph.punchKnockback, ut.angle, '#FF3B30', 'dash');
+            const res = inMegaCone(target.x, target.y, target.radius);
+            if (res.hit) {
+              const mul = res.d <= coreR ? 1.0 : 0.65;
+              this.applyDamageToFighter(ut.owner, target, Math.round(ph.punchDamage * mul), ph.punchKnockback * (res.d <= coreR ? 1.15 : 0.85), Math.atan2(target.y - ut.sy, target.x - ut.sx), '#FF3B30', 'dash');
             }
+          }
+          for (const b of st.barrels) {
+            if (b.alive && inMegaCone(b.x, b.y, b.radius).hit) this.damageBarrel(b, ph.punchDamage * 2, ut.owner);
           }
         }
         st.ultTelegraphs.splice(i, 1);
@@ -1681,11 +1693,12 @@ export class GameRoom {
         if (th.modifier === 'wallZip') {
           const zx = clamp(th.x - Math.cos(th.angle) * (th.owner.radius + 14), th.owner.radius + 18, WORLD_W - th.owner.radius - 18);
           const zy = clamp(th.y - Math.sin(th.angle) * (th.owner.radius + 14), th.owner.radius + 18, WORLD_H - th.owner.radius - 18);
-          this.pendingEvents.push({ kind: 'dash', sx: th.owner.x, sy: th.owner.y, ex: zx, ey: zy, angle: th.angle, width: 10, color: th.color, pure: true });
+          const ox = Math.round(th.owner.x); const oy = Math.round(th.owner.y);
+          this.pendingEvents.push({ kind: 'dash', sx: ox, sy: oy, ex: zx, ey: zy, angle: th.angle, width: 10, color: th.color, pure: true });
           th.owner.x = zx;
           th.owner.y = zy;
           this.resolveObstacleCollision(th.owner);
-          this.pendingEvents.push({ kind: 'chain_latch', x: Math.round(zx), y: Math.round(zy), label: '💨 立體機動!!' });
+          this.pendingEvents.push({ kind: 'chain_latch', fxStyle: th.fxStyle || '', sx: ox, sy: oy, x: Math.round(zx), y: Math.round(zy), label: '💨 立體機動!!' });
         }
         done = true;
       }
@@ -1723,9 +1736,10 @@ export class GameRoom {
                   target.x = nx; target.y = ny;
                 }
                 target.slowTimer = Math.max(target.slowTimer, 0.4);
-                this.pendingEvents.push({ kind: 'chain_latch', x: Math.round(target.x), y: Math.round(target.y), label: th.fxStyle === 'shadow_bind' ? '🌑 影子束縛!!' : '⛓ HOOKED!!' });
+                const latchLabel = th.fxStyle === 'shadow_bind' ? '🌑 影子模仿術!!' : th.fxStyle === 'kurapika_chain' ? '✝ 律法鎖鏈!!' : '⛓ HOOKED!!';
+                this.pendingEvents.push({ kind: 'chain_latch', fxStyle: th.fxStyle || '', sx: Math.round(th.owner.x), sy: Math.round(th.owner.y), x: Math.round(target.x), y: Math.round(target.y), label: latchLabel });
                 if (th.modifier === 'soulBind') {
-                  st.soulBinds.push({ owner: th.owner, target, sx: th.owner.x, sy: th.owner.y, tx: target.x, ty: target.y, maxDist: 205, color: th.color, life: th.bindDuration, maxLife: th.bindDuration });
+                  st.soulBinds.push({ owner: th.owner, target, sx: th.owner.x, sy: th.owner.y, tx: target.x, ty: target.y, maxDist: 205, color: th.color, fxStyle: th.fxStyle || '', life: th.bindDuration, maxLife: th.bindDuration });
                 }
               }
             }
@@ -1782,7 +1796,7 @@ export class GameRoom {
       ultBeams: st.ultBeams.map((ub) => ({ ownerId: ub.ownerId, angle: Math.round(ub.angle * 100) / 100, width: ub.width, color: ub.color, life: Math.round(ub.life * 100) / 100, maxLife: ub.maxLife })),
       ultDomains: st.ultDomains.map((ud) => ({ x: Math.round(ud.x), y: Math.round(ud.y), radius: ud.radius, life: Math.round(ud.life * 100) / 100, maxLife: ud.maxLife })),
       ultMeteors: st.ultMeteors.map((um) => ({ tx: Math.round(um.tx), ty: Math.round(um.ty), radius: um.radius, timer: Math.round(um.timer * 100) / 100, duration: um.duration })),
-      ultTelegraphs: st.ultTelegraphs.map((ut) => ({ ultType: ut.ultType, sx: Math.round(ut.sx), sy: Math.round(ut.sy), angle: Math.round(ut.angle * 100) / 100, width: ut.width, length: ut.length, timer: Math.round(ut.timer * 100) / 100, duration: ut.duration })),
+      ultTelegraphs: st.ultTelegraphs.map((ut) => ({ ultType: ut.ultType, sx: Math.round(ut.sx), sy: Math.round(ut.sy), angle: Math.round(ut.angle * 100) / 100, width: ut.width, length: ut.length, coneHalfAngle: ut.coneHalfAngle || 0, coreRange: ut.coreRange || 0, timer: Math.round(ut.timer * 100) / 100, duration: ut.duration })),
       koth: st.koth ? { enabled: true, x: st.koth.x, y: st.koth.y, radius: st.koth.radius, holderId: st.koth.holderId, holderName: st.koth.holderName, holderColor: st.koth.holderColor, contested: st.koth.contested, topProgress: Math.round(st.koth.topProgress), timeLeft: Math.round((st.koth.timeLeft ?? 90) * 10) / 10, overtime: Boolean(st.koth.overtime) } : null,
       fighters: st.fighters.map((f) => ({
         id: f.id,
@@ -1836,6 +1850,7 @@ export class GameRoom {
         ty: Math.round(sb.ty),
         maxDist: sb.maxDist,
         color: sb.color,
+        fxStyle: sb.fxStyle || '',
         life: Math.round(sb.life * 100) / 100,
         maxLife: sb.maxLife,
       })),

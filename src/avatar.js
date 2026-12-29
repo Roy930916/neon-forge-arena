@@ -539,11 +539,15 @@ function drawEyes(ctx, cfg, expression, outline) {
     drawSingleEye(lx, false);
     drawSingleEye(rx, true);
 
-    // Expressive eyebrows
-    ctx.lineWidth = 3.2;
-    const angry = expression === 'attack' || style === 'sharp';
+    // Expressive eyebrows (supports 'serious' ultra-bold Saitama manga brows!)
+    const isSerious = expression === 'serious';
+    ctx.lineWidth = isSerious ? 4.8 : 3.2;
+    const angry = isSerious || expression === 'attack' || style === 'sharp';
     ctx.beginPath();
-    if (angry) {
+    if (isSerious) {
+      ctx.moveTo(lx - 8, ey - 10); ctx.lineTo(lx + 7, ey - 4.5);
+      ctx.moveTo(rx + 8, ey - 10); ctx.lineTo(rx - 7, ey - 4.5);
+    } else if (angry) {
       ctx.moveTo(lx - 7, ey - 10); ctx.lineTo(lx + 6, ey - 6);
       ctx.moveTo(rx + 7, ey - 10); ctx.lineTo(rx - 6, ey - 6);
     } else if (style === 'deadpan') {
@@ -1169,13 +1173,22 @@ export function drawAvatar(ctx, rawConfig, options = {}) {
   const flash = options.flash || 0;
   const lowHp = Boolean(options.lowHp);
   const time = options.time || 0;
+  // Convert world-space dashDrag (4-6px) into avatar local space (accounting for flipX & scale)
+  const rawDragX = options.dashDragX || 0;
+  const rawDragY = options.dashDragY || 0;
+  const dragScale = scale > 0.05 ? 1 / scale : 1;
+  const localDragX = (flipX ? -rawDragX : rawDragX) * dragScale;
+  const localDragY = rawDragY * dragScale;
 
   ctx.save();
   ctx.translate(x, y);
   ctx.scale(flipX ? -scale : scale, scale);
 
-  // Layer 1: Back Hair
+  // Layer 1: Back Hair (lags behind slightly during high-speed dash/zip!)
+  ctx.save();
+  ctx.translate(localDragX * 0.95, localDragY * 0.95);
   drawHairBack(ctx, cfg, outline);
+  ctx.restore();
   // Layer 2: Face Base + Skin
   drawFaceBase(ctx, cfg, outline, flash);
   // Layer 3: Eyes & Brows
@@ -1184,10 +1197,12 @@ export function drawAvatar(ctx, rawConfig, options = {}) {
   drawMouth(ctx, cfg, expression, outline);
   // Layer 5: Face Feature
   drawFeature(ctx, cfg, outline);
-  // Layer 6: Front / Top Hair
+  // Layer 6 & 7: Front Hair & Headgear (inertia drag & elastic spring-back!)
+  ctx.save();
+  ctx.translate(localDragX * 0.72, localDragY * 0.72);
   drawHairFront(ctx, cfg, outline);
-  // Layer 7: Headgear & Accessories
   drawHat(ctx, cfg, outline);
+  ctx.restore();
 
   // Low HP (<25%) animated comic sweat drop!
   if (lowHp) drawSweatDrop(ctx, time);
@@ -1197,7 +1212,7 @@ export function drawAvatar(ctx, rawConfig, options = {}) {
 
 /**
  * Upright Horizontal-Flip Arena Fighter using the 7-Layer Avatar + 360° Orbiting Aim Reticle/Muzzle
- * (Exact same hitbox radius 22px — zero gameplay stat modification!)
+ * Supports dynamic forward lean (±18°), brake tilt (∓8°), whirlwind spin, hair drag, recoil & shield pop/block flash!
  */
 export function drawAvatarFighter(ctx, x, y, aimAngle, avatarConfig, options = {}) {
   const r = options.radius || 22;
@@ -1217,16 +1232,28 @@ export function drawAvatarFighter(ctx, x, y, aimAngle, avatarConfig, options = {
   const expression = options.expression || 'idle';
   const lowHp = Boolean(options.lowHp);
   const time = options.time || 0;
+  const leanAngle = options.leanAngle || 0;
+  const spinAngle = options.spinAngle || 0;
+  const dashDragX = options.dashDragX || 0;
+  const dashDragY = options.dashDragY || 0;
+  const recoilX = options.recoilX || 0;
+  const recoilY = options.recoilY || 0;
+  const chargeVibe = options.chargeVibe || 0;
+  const shieldPopScale = options.shieldPopScale || 1;
+  const shieldHitTimer = options.shieldHitTimer || 0;
+  const shieldHitAngle = options.shieldHitAngle || 0;
 
   const facingLeft = Math.cos(aimAngle) < 0;
   const wobble = moving ? Math.sin(walkPhase * 12) * 0.08 : 0;
   const bobY = moving ? Math.abs(Math.sin(walkPhase * 12)) * -3.2 : 0;
+  const vibeX = chargeVibe > 0.02 ? Math.sin(time * 95) * 2.4 * chargeVibe : 0;
+  const vibeY = chargeVibe > 0.02 ? Math.cos(time * 82) * 1.8 * chargeVibe : 0;
 
   ctx.save();
   ctx.globalAlpha = alpha;
   ctx.translate(x, y);
 
-  // Foot-level multi-segment dash charge arcs (bright yellow comic blocks under feet!)
+  // Foot-level multi-segment dash charge arcs (slim comic blocks under feet!)
   if (dashMaxCharges > 1) {
     const arcR = r + 12;
     const span = (Math.PI * 0.92) / dashMaxCharges;
@@ -1237,11 +1264,11 @@ export function drawAvatarFighter(ctx, x, y, aimAngle, avatarConfig, options = {
       ctx.beginPath();
       ctx.arc(0, 0, arcR, a0, a1);
       ctx.strokeStyle = INK;
-      ctx.lineWidth = 8;
+      ctx.lineWidth = 5.5;
       ctx.lineCap = 'butt';
       ctx.stroke();
       ctx.strokeStyle = i < dashCharges ? '#FFE600' : '#9E9990';
-      ctx.lineWidth = 4;
+      ctx.lineWidth = 2.8;
       ctx.stroke();
     }
   }
@@ -1252,46 +1279,61 @@ export function drawAvatarFighter(ctx, x, y, aimAngle, avatarConfig, options = {
   ctx.ellipse(4, r * 0.88, r * 0.92, r * 0.42, 0, 0, Math.PI * 2);
   ctx.fill();
 
-  // Team ring around hitbox edge for instant friend/foe readability in 6-player FFA!
+  // Team ring around hitbox edge for instant friend/foe readability
   ctx.beginPath();
   ctx.arc(0, 0, r + 3, 0, Math.PI * 2);
   ctx.strokeStyle = isEnemy ? 'rgba(255, 30, 110, 0.72)' : 'rgba(29, 91, 255, 0.72)';
-  ctx.lineWidth = 3;
+  ctx.lineWidth = 2.2;
   ctx.stroke();
 
-  // Active Cel-Shaded Halftone Energy Shield Dome
+  // Active Cel-Shaded Halftone Energy Shield Dome (with overshoot pop + directional block flash!)
   if (shieldHp > 0) {
     ctx.save();
+    ctx.scale(shieldPopScale, shieldPopScale);
     ctx.beginPath();
     ctx.arc(0, 0, r + 11, 0, Math.PI * 2);
     ctx.fillStyle = shieldPattern || 'rgba(0, 212, 255, 0.24)';
     ctx.fill();
     ctx.strokeStyle = outlineCol;
-    ctx.lineWidth = 3.5;
+    ctx.lineWidth = 2.2;
     ctx.stroke();
     ctx.beginPath();
     ctx.arc(0, 0, r + 8, 0, Math.PI * 2);
     ctx.strokeStyle = '#00D4FF';
-    ctx.lineWidth = 2.5;
+    ctx.lineWidth = 1.6;
     ctx.stroke();
+
+    // Directional bright white rim flash when blocking an attack!
+    if (shieldHitTimer > 0) {
+      const hitA = Math.min(1, shieldHitTimer / 0.14);
+      ctx.save();
+      ctx.globalAlpha = hitA;
+      ctx.beginPath();
+      ctx.arc(0, 0, r + 11, shieldHitAngle - 0.75, shieldHitAngle + 0.75);
+      ctx.strokeStyle = '#FFFFFF';
+      ctx.lineWidth = 5.5;
+      ctx.lineCap = 'round';
+      ctx.stroke();
+      ctx.restore();
+    }
     ctx.restore();
   }
 
-  // Upright Chibi Body Collar (subtle team color torso badge below head)
+  // Upright Chibi Body Collar + Head with Dynamic Lean, Spin, Recoil & Hair Drag!
   ctx.save();
-  ctx.translate(0, bobY);
-  ctx.rotate(wobble);
+  ctx.translate(recoilX + vibeX, bobY + recoilY + vibeY);
+  ctx.rotate(wobble + leanAngle + spinAngle);
   ctx.scale(sx, sy);
 
   ctx.fillStyle = flash > 0 ? '#FFFFFF' : accent;
   ctx.strokeStyle = outlineCol;
-  ctx.lineWidth = 2.8;
+  ctx.lineWidth = 2.2;
   ctx.beginPath();
   ctx.roundRect(-13, 10, 26, 12, [4, 4, 9, 9]);
   ctx.fill();
   ctx.stroke();
 
-  // Upright 7-Layer Vector Comic Avatar Head (horizontally flipped by aim direction!)
+  // Upright 7-Layer Vector Comic Avatar Head (horizontally flipped by aim direction + hair drag!)
   drawAvatar(ctx, avatarConfig, {
     x: 0,
     y: -3,
@@ -1302,6 +1344,8 @@ export function drawAvatarFighter(ctx, x, y, aimAngle, avatarConfig, options = {
     flash,
     lowHp,
     time,
+    dashDragX,
+    dashDragY,
   });
   ctx.restore();
 

@@ -17,6 +17,7 @@ import {
   sanitizeCustomPolygon,
   sanitizeSkill,
 } from './balance.js';
+import { categoryIconHtml, skillIconHtml } from './icons.js';
 import {
   COMIC_PALETTE,
   drawAnimeGrenade,
@@ -35,7 +36,7 @@ import {
   drawComicVortexZone,
 } from './comicFx.js';
 import { drawAvatarFighter } from './avatar.js';
-import { drawMeleeSlashFx, drawTetherChain } from './stierFx.js';
+import { drawMeleeSlashFx, drawSwapClapFx, drawTetherChain } from './stierFx.js';
 import { audio } from './audio.js';
 
 export class CustomSkillModalController {
@@ -91,7 +92,7 @@ export class CustomSkillModalController {
       const built = this.buildFromModal(false);
       if (!built.ok) {
         audio.playWarning();
-        this.el.feedback.textContent = `✕ ${built.reason}`;
+        this.el.feedback.textContent = built.reason;
         this.el.feedback.className = 'code-feedback err';
         return;
       }
@@ -99,9 +100,9 @@ export class CustomSkillModalController {
       if (conflict !== -1) {
         this.hooks.triggerDuplicateBlock(
           conflict,
-          `⚠ 不可攜帶重複技能！「${built.skill.name}」已裝備於 ${SLOT_LABELS[conflict]}`
+          `不可攜帶重複技能！「${built.skill.name}」已裝備於 ${SLOT_LABELS[conflict]}`
         );
-        this.el.feedback.textContent = `✕ 不可攜帶重複技能：「${built.skill.name}」已裝備於 ${SLOT_LABELS[conflict]}`;
+        this.el.feedback.textContent = `不可攜帶重複技能：「${built.skill.name}」已裝備於 ${SLOT_LABELS[conflict]}`;
         this.el.feedback.className = 'code-feedback err';
         return;
       }
@@ -117,14 +118,14 @@ export class CustomSkillModalController {
       const built = this.buildFromModal(true);
       if (!built.ok) {
         audio.playWarning();
-        this.el.feedback.textContent = `✕ ${built.reason}`;
+        this.el.feedback.textContent = built.reason;
         this.el.feedback.className = 'code-feedback err';
         return;
       }
       audio.playUiClick();
       this.hooks.onSaveCustomSkill(built.skill);
       this.renderLibrary();
-      this.el.feedback.textContent = `✓ 已存入「${built.skill.name}」至自訂技能庫（可於 ⚙ 技能庫搜尋）！`;
+      this.el.feedback.textContent = `已存入「${built.skill.name}」至自訂技能庫（可於技能庫搜尋）！`;
       this.el.feedback.className = 'code-feedback ok';
     });
   }
@@ -162,7 +163,7 @@ export class CustomSkillModalController {
     this.selectedAppId = activeApp.id;
 
     if (this.el.appLabel) {
-      this.el.appLabel.textContent = `${cat.icon} ${cat.label}專屬外觀（共 ${apps.length} 款，僅顯示此分類）`;
+      this.el.appLabel.innerHTML = `${categoryIconHtml(type, 13)} ${cat.label}專屬外觀（共 ${apps.length} 款，僅顯示此分類）`;
     }
     if (this.el.appearanceGrid) {
       this.el.appearanceGrid.innerHTML = '';
@@ -303,32 +304,59 @@ export class CustomSkillModalController {
       drawComicTimeStopZone(ctx, { x: w / 2, y: h / 2, radius: 54, life: 1.1, maxLife: 1.4 });
       return;
     }
-    if (fxStyle === 'infinity_barrier' || fxStyle === 'thunder_aura' || fxStyle === 'hero_cape') {
+    if (
+      fxStyle === 'infinity_barrier' ||
+      fxStyle === 'thunder_aura' ||
+      fxStyle === 'hero_cape' ||
+      fxStyle === 'boombox_barrier' ||
+      fxStyle === 'riot_wall'
+    ) {
       if (fxStyle === 'hero_cape') drawComicFighterAura(ctx, w / 2 + 6, h / 2, 22, 'hero_cape', 0, t);
       drawAvatarFighter(ctx, w / 2 + 6, h / 2, 0, playerAvatar, { radius: 20, accent: COMIC_PALETTE.playerBlue, shieldHp: 60, time: t });
       if (fxStyle !== 'hero_cape') drawComicFighterAura(ctx, w / 2 + 6, h / 2, 22, fxStyle, 0, t);
       return;
     }
-    if (fxStyle === 'stand_spirit' || fxStyle === 'shadow_clone') {
-      drawAnimeMinion(ctx, { x: w / 2, y: h / 2 + 8, angle: 0, radius: 22, hp: 100, maxHp: 100, color: curColor, fxStyle, punchAnim: fxStyle === 'stand_spirit' ? 0.18 : 0, flash: 0 }, t, playerAvatar);
+    if (
+      fxStyle === 'stand_spirit' ||
+      fxStyle === 'shadow_clone' ||
+      fxStyle === 'clockwork_bot' ||
+      fxStyle === 'tail_cannon' ||
+      fxStyle === 'mad_dogs'
+    ) {
+      drawAnimeMinion(ctx, { x: w / 2, y: h / 2 + 8, angle: 0, radius: 22, hp: 100, maxHp: 100, color: curColor, fxStyle, punchAnim: fxStyle === 'stand_spirit' || fxStyle === 'tail_cannon' ? 0.18 : 0, flash: 0 }, t, playerAvatar);
       return;
     }
-    if (fxStyle === 'hollow_purple' || fxStyle === 'shuriken' || fxStyle === 'ora_fists') {
+    if (
+      fxStyle === 'hollow_purple' ||
+      fxStyle === 'shuriken' ||
+      fxStyle === 'ora_fists' ||
+      fxStyle === 'nail_gun' ||
+      fxStyle === 'heavy_sniper' ||
+      fxStyle === 'bone_buckshot'
+    ) {
       drawAnimeProjectile(ctx, { x: w / 2, y: h / 2, angle: -0.25, radius: fxStyle === 'hollow_purple' ? 24 : 15, color: curColor, fxStyle }, t);
       return;
     }
-    if (fxStyle === 'spirit_bomb' || fxStyle === 'table_flip') {
+    if (fxStyle === 'spirit_bomb' || fxStyle === 'table_flip' || fxStyle === 'spray_can' || fxStyle === 'wrecking_ball') {
       if (fxStyle === 'table_flip') drawComicTableCrater(ctx, { x: w / 2, y: h - 32, r: 44, seed: 1.2, life: 2.0, maxLife: 2.6 });
-      drawAnimeGrenade(ctx, { fxStyle, sx: 26, sy: h - 22, tx: w - 26, ty: h - 22, timer: 0.5, duration: 1.0 }, t);
+      drawAnimeGrenade(ctx, { fxStyle, color: curColor, sx: 26, sy: h - 22, tx: w - 26, ty: h - 22, timer: 0.5, duration: 1.0 }, t);
+      return;
+    }
+    if (fxStyle === 'skate_slide' || fxStyle === 'razor_dash' || fxStyle === 'street_drift') {
+      drawComicDashTrail(ctx, { sx: 22, sy: h / 2, ex: w - 22, ey: h / 2, width: 34, color: curColor, fxStyle, pure: fxStyle !== 'razor_dash', life: 0.24, maxLife: 0.28 }, t);
       return;
     }
     if (type === 'melee') {
       const isWhirl = fxStyle === 'chainsaw';
-      drawMeleeSlashFx(ctx, { x: isWhirl ? w / 2 : w * 0.32, y: h / 2, angle: 0, radius: isWhirl ? 44 : 58, arc: 2.1, color: curColor, fxStyle, whirlwind: isWhirl, life: 0.26, maxLife: 0.32 }, t);
+      drawMeleeSlashFx(ctx, { x: isWhirl ? w / 2 : w * 0.34, y: h / 2, angle: 0, radius: isWhirl ? 48 : 60, arc: 2.1, color: curColor, fxStyle, whirlwind: isWhirl, life: 0.24, maxLife: 0.32 }, t);
       return;
     }
     if (type === 'tether') {
-      drawTetherChain(ctx, { sx: 22, sy: h / 2 + 10, x: w - 28, y: h / 2 - 12, color: curColor, fxStyle, radius: 13 }, t);
+      if (fxStyle === 'boogie_woogie') {
+        drawSwapClapFx(ctx, { sx: 22, sy: h - 26, ex: w - 22, ey: 26, color: '#9B4DFF', life: 0.34, maxLife: 0.44 });
+        return;
+      }
+      drawTetherChain(ctx, { sx: 24, sy: h / 2 + 12, x: w - 26, y: h / 2 - 12, color: curColor, fxStyle, radius: 13 }, t);
       return;
     }
 
@@ -350,7 +378,7 @@ export class CustomSkillModalController {
     this.el.libraryList.innerHTML = '';
     const combined = [
       ...this.hooks.getSavedCustomSkills().map((sk) => ({ sk: sanitizeSkill(sk), tag: '我的自訂' })),
-      ...SKILL_BLUEPRINTS.filter((sk) => sk.source === 'anime').map((sk) => ({ sk: sanitizeSkill(sk), tag: `🔥 ${sk.animeTag || '動漫'}` })),
+      ...SKILL_BLUEPRINTS.filter((sk) => sk.source === 'anime').map((sk) => ({ sk: sanitizeSkill(sk), tag: `${sk.animeTag || '動漫'}` })),
       ...SKILL_BLUEPRINTS.filter((sk) => sk.source !== 'anime').map((sk) => ({ sk: sanitizeSkill(sk), tag: '經典' })),
     ].filter(({ sk }) => sk.type === activeType);
 
@@ -361,7 +389,7 @@ export class CustomSkillModalController {
       item.className = 'cs-lib-item';
       item.innerHTML = `
         <div class="cs-lib-left">
-          <span>${cat.icon}</span>
+          <span>${skillIconHtml(sk, 14)}</span>
           <strong>${sk.name}</strong>
           <span class="cs-lib-badge">${tag}</span>
         </div>
@@ -372,7 +400,7 @@ export class CustomSkillModalController {
         if (ok) {
           this.close();
         } else {
-          this.el.feedback.textContent = `✕ 不可攜帶重複技能：「${sk.name}」已裝備於其他槽位，請至 ⚙ 技能庫互換。`;
+          this.el.feedback.textContent = `不可攜帶重複技能：「${sk.name}」已裝備於其他槽位，請至技能庫互換。`;
           this.el.feedback.className = 'code-feedback err';
         }
       });

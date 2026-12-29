@@ -6,11 +6,11 @@ const STORAGE_KEY_PROFILE = 'neon_forge_profile_v1';
 const STORAGE_KEY_LOADOUTS = 'neon_forge_loadout_presets_v1';
 
 export const RANK_TIERS = [
-  { id: 'rookie', name: '塗鴉菜鳥', minWins: 0, color: '#9E9990', badge: '🖍' },
-  { id: 'smith', name: '街頭鐵匠', minWins: 2, color: '#00D4FF', badge: '🔧' },
-  { id: 'hunter', name: '霓虹獵手', minWins: 5, color: '#B8FF00', badge: '⚡' },
-  { id: 'master', name: '賽璐珞大師', minWins: 10, color: '#FFE600', badge: '★' },
-  { id: 'legend', name: '漫畫傳說', minWins: 20, color: '#FF1E6E', badge: '👑' },
+  { id: 'rookie', name: '塗鴉菜鳥', minWins: 0, color: '#9E9990', badge: 'rank' },
+  { id: 'smith', name: '街頭鐵匠', minWins: 2, color: '#00D4FF', badge: 'wrench' },
+  { id: 'hunter', name: '巷口獵手', minWins: 5, color: '#B8FF00', badge: 'bolt' },
+  { id: 'master', name: '賽璐珞大師', minWins: 10, color: '#FFE600', badge: 'star' },
+  { id: 'legend', name: '街頭傳說', minWins: 20, color: '#FF1E6E', badge: 'boss' },
 ];
 
 export const KO_WORD_STYLES = [
@@ -46,6 +46,8 @@ export function loadProfile() {
     combos: 0,
     koWordId: 'ko',
     outlineId: 'ink',
+    defeatedBosses: [],
+    sandboxUnlockAll: false,
   };
   try {
     const raw = JSON.parse(localStorage.getItem(STORAGE_KEY_PROFILE) || '{}');
@@ -98,7 +100,7 @@ export function getDefaultLoadoutPresets() {
   return [
     {
       id: 'preset_anime_jujutsu',
-      name: '🔮 咒術・無下限領域',
+      name: '咒術・無下限領域',
       tag: '動漫致敬',
       builtIn: true,
       cosplayAvatar: { face: 'round', skinColor: '#FFE5CC', hair: 'spiky', hairColor: '#FFFFFF', hairTipColor: '#00D4FF', eyes: 'sunglasses', mouth: 'smirk', feature: 'none', hat: 'none', hatColor: '#111111' },
@@ -111,7 +113,7 @@ export function getDefaultLoadoutPresets() {
     },
     {
       id: 'preset_anime_saiyan',
-      name: '🔥 賽亞・極限氣功',
+      name: '賽亞・極限氣功',
       tag: '動漫致敬',
       builtIn: true,
       cosplayAvatar: { face: 'square', skinColor: '#F7C9A2', hair: 'saiyan', hairColor: '#FFE600', hairTipColor: '#FFFFFF', eyes: 'sharp', mouth: 'grit', feature: 'none', hat: 'none', hatColor: '#FF6B00' },
@@ -124,7 +126,7 @@ export function getDefaultLoadoutPresets() {
     },
     {
       id: 'preset_anime_ninja',
-      name: '🍃 忍道・影分身爆破',
+      name: '忍道・影分身爆破',
       tag: '動漫致敬',
       builtIn: true,
       cosplayAvatar: { face: 'round', skinColor: '#FFE5CC', hair: 'spiky', hairColor: '#FFE600', hairTipColor: '#FF6B00', eyes: 'sharp', mouth: 'fangGrin', feature: 'stripes', hat: 'headband', hatColor: '#1D5BFF' },
@@ -137,7 +139,7 @@ export function getDefaultLoadoutPresets() {
     },
     {
       id: 'preset_anime_thunder',
-      name: '⚡ 雷呼・居合次元斬',
+      name: '雷呼・居合次元斬',
       tag: '動漫致敬',
       builtIn: true,
       cosplayAvatar: { face: 'round', skinColor: '#FFE5CC', hair: 'wolfcut', hairColor: '#FFE600', hairTipColor: '#FF6B00', eyes: 'sharp', mouth: 'grit', feature: 'none', hat: 'none', hatColor: '#FFE600' },
@@ -150,7 +152,7 @@ export function getDefaultLoadoutPresets() {
     },
     {
       id: 'preset_anime_stand',
-      name: '⭐ 替身・時停歐拉',
+      name: '替身・時停歐拉',
       tag: '動漫致敬',
       builtIn: true,
       cosplayAvatar: { face: 'square', skinColor: '#F7C9A2', hair: 'pompadour', hairColor: '#1D5BFF', hairTipColor: '#9B4DFF', eyes: 'star', mouth: 'smirk', feature: 'none', hat: 'none', hatColor: '#FFE600' },
@@ -163,7 +165,7 @@ export function getDefaultLoadoutPresets() {
     },
     {
       id: 'preset_anime_onepunch',
-      name: '👊 一拳・認真反差',
+      name: '一拳・認真反差',
       tag: '動漫致敬',
       builtIn: true,
       cosplayAvatar: { face: 'round', skinColor: '#FFE5CC', hair: 'bald', hairColor: '#FFE600', hairTipColor: '#FFFFFF', eyes: 'deadpan', mouth: 'flat', feature: 'none', hat: 'none', hatColor: '#FF3B30' },

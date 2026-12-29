@@ -1,5 +1,7 @@
 // balance.js — Shared Client/Server 3-Skill 100-Point Nonlinear Balance Engine (5 Categories incl. Grenade AoE & Summon Minions + Custom Visual Models)
 
+import { sanitizeChroma } from './chroma.js';
+
 export const BUDGET_MAX = 100;
 export const SKILL_SLOT_COUNT = 3;
 export const SLOT_LABELS = ['LMB', 'RMB', 'SPACE'];
@@ -68,49 +70,49 @@ export const NEON_COLORS = [
 export const SKILL_CATEGORIES = {
   projectile: {
     id: 'projectile',
-    icon: '◎',
+    icon: 'projectile',
     categoryTag: '彈道',
     label: '彈道射擊',
     costMod: 1.0,
   },
   aoe: {
     id: 'aoe',
-    icon: '💣',
+    icon: 'aoe',
     categoryTag: '手榴彈',
     label: '投擲手榴彈',
     costMod: 1.18,
   },
   dash: {
     id: 'dash',
-    icon: '⚡',
+    icon: 'dash',
     categoryTag: '位移',
     label: '位移機動',
     costMod: 1.0,
   },
   shield: {
     id: 'shield',
-    icon: '◈',
+    icon: 'shield',
     categoryTag: '護盾',
     label: '脈衝護盾',
     costMod: 1.02,
   },
   summon: {
     id: 'summon',
-    icon: '❖',
+    icon: 'summon',
     categoryTag: '召喚',
     label: '召喚機兵',
     costMod: 1.06,
   },
   melee: {
     id: 'melee',
-    icon: '⚔',
+    icon: 'melee',
     categoryTag: '揮砍',
     label: '武器揮砍',
     costMod: 1.02,
   },
   tether: {
     id: 'tether',
-    icon: '⛓',
+    icon: 'tether',
     categoryTag: '鎖鏈',
     label: '鎖鏈鉤爪',
     costMod: 1.08,
@@ -164,6 +166,50 @@ export const SKILL_MODIFIERS = {
   ],
 };
 
+export const MELEE_SHAPES = [
+  { id: 'cone', icon: 'cone', label: '扇形', cost: 0, desc: '經典大範圍扇形橫掃，最易斬碎迎面彈幕' },
+  { id: 'circle', icon: 'circleShape', label: '方向圓', cost: 4, desc: '在前方定點展開圓形斬擊圈，精準打點' },
+  { id: 'rect', icon: 'rectShape', label: '長方形', cost: 5, desc: '細長突刺斬道（射程 1.45×），一路切開彈道' },
+  { id: 'square', icon: 'squareShape', label: '正方形', cost: 6, desc: '前方厚實重劈方陣，熱區與牆角壓迫感最強' },
+];
+
+export function getMeleeShapeDef(shapeId) {
+  return MELEE_SHAPES.find((m) => m.id === shapeId) || MELEE_SHAPES[0];
+}
+
+/**
+ * Shared deterministic hit-test for all 4 Melee Shapes (+ 360° Whirlwind), used identically by Workshop, Arena & Server!
+ */
+export function isInsideMeleeShape(cx, cy, aimAngle, radius, arc, shape, isWhirlwind, tx, ty, tr = 0) {
+  const dx = tx - cx;
+  const dy = ty - cy;
+  const dist = Math.hypot(dx, dy);
+  if (isWhirlwind) return dist <= radius + tr;
+
+  if (shape === 'circle') {
+    const ox = cx + Math.cos(aimAngle) * (radius * 0.7);
+    const oy = cy + Math.sin(aimAngle) * (radius * 0.7);
+    return Math.hypot(tx - ox, ty - oy) <= radius * 0.68 + tr;
+  }
+  if (shape === 'rect' || shape === 'square') {
+    const cos = Math.cos(-aimAngle);
+    const sin = Math.sin(-aimAngle);
+    const lx = dx * cos - dy * sin;
+    const ly = dx * sin + dy * cos;
+    const len = shape === 'rect' ? radius * 1.48 : radius * 1.08;
+    const halfW = shape === 'rect' ? radius * 0.28 : radius * 0.54;
+    const clampedX = clamp(lx, -10, len);
+    const clampedY = clamp(ly, -halfW, halfW);
+    return Math.hypot(lx - clampedX, ly - clampedY) <= tr;
+  }
+  // Default: 'cone'
+  if (dist > radius + tr) return false;
+  let da = Math.atan2(dy, dx) - aimAngle;
+  while (da > Math.PI) da -= Math.PI * 2;
+  while (da < -Math.PI) da += Math.PI * 2;
+  return Math.abs(da) <= arc * 0.54;
+}
+
 export function getModifierDef(type, modId) {
   const list = SKILL_MODIFIERS[type] || SKILL_MODIFIERS.projectile;
   return list.find((m) => m.id === modId) || list[0];
@@ -197,60 +243,74 @@ export const DEFAULT_MODEL_BY_TYPE = {
 // Selecting a skill category shows ONLY appearances belonging to that exact category!
 export const SKILL_APPEARANCES_BY_TYPE = {
   projectile: [
+    { id: 'fx:nail_gun', label: '爆裂釘槍', visualModel: 'shard', fxStyle: 'nail_gun', badge: '街頭', desc: '重型工業鋼釘＋赤熱爆裂釘尖與火花尾跡' },
+    { id: 'fx:heavy_sniper', label: '重管狙擊砲', visualModel: 'shard', fxStyle: 'heavy_sniper', badge: '街頭', desc: '超音速雙重音爆環＋重口徑穿甲砲彈' },
+    { id: 'fx:bone_buckshot', label: '碎骨散彈', visualModel: 'orb', fxStyle: 'bone_buckshot', badge: '街頭', desc: '高速自轉碎骨鐵渣散彈＋裂骨火星' },
     { id: 'shard', label: '穿甲稜錐', visualModel: 'shard', fxStyle: '', badge: '經典' },
     { id: 'orb', label: '電漿光球', visualModel: 'orb', fxStyle: '', badge: '經典' },
-    { id: 'fx:hollow_purple', label: '虛式巨球茈', visualModel: 'orb', fxStyle: 'hollow_purple', badge: '🔥 動漫', desc: '藍紅雙環紫黑洞能量球' },
-    { id: 'fx:kame_beam', label: '龜派巨型雷射', visualModel: 'shard', fxStyle: 'kame_beam', autoModifier: 'beam', badge: '🔥 動漫', desc: '青白巨型脈衝氣功波（自動搭雷射詞綴）' },
-    { id: 'fx:shuriken', label: '風魔手裡劍', visualModel: 'shard', fxStyle: 'shuriken', badge: '🔥 動漫', desc: '高速自轉四芒金屬手裡劍' },
-    { id: 'fx:ora_fists', label: '歐拉連打飛拳', visualModel: 'orb', fxStyle: 'ora_fists', badge: '🔥 動漫', desc: '立體紫金漫畫飛拳彈幕' },
+    { id: 'fx:hollow_purple', label: '虛式巨球茈', visualModel: 'orb', fxStyle: 'hollow_purple', badge: '動漫', desc: '藍紅雙環紫黑洞能量球' },
+    { id: 'fx:kame_beam', label: '龜派巨型雷射', visualModel: 'shard', fxStyle: 'kame_beam', autoModifier: 'beam', badge: '動漫', desc: '青白巨型脈衝氣功波（自動搭雷射詞綴）' },
+    { id: 'fx:shuriken', label: '風魔手裡劍', visualModel: 'shard', fxStyle: 'shuriken', badge: '動漫', desc: '高速自轉四芒金屬手裡劍' },
+    { id: 'fx:ora_fists', label: '歐拉連打飛拳', visualModel: 'orb', fxStyle: 'ora_fists', badge: '動漫', desc: '立體紫金漫畫飛拳彈幕' },
     { id: 'custom', label: '自訂多邊形', visualModel: 'custom', fxStyle: '', badge: 'JSON' },
   ],
   aoe: [
+    { id: 'fx:spray_can', label: '跳跳塗鴉彈', visualModel: 'grenade', fxStyle: 'spray_can', badge: '街頭', desc: '翻滾噴漆罐＋彩色塗鴉噴霧尾跡' },
+    { id: 'fx:wrecking_ball', label: '震地大鐵球', visualModel: 'grenade', fxStyle: 'wrecking_ball', badge: '街頭', desc: '帶斷鏈與尖刺的拆遷大鐵球重砸震地' },
     { id: 'grenade', label: '戰術手榴彈', visualModel: 'grenade', fxStyle: '', badge: '經典' },
-    { id: 'fx:spirit_bomb', label: '超元氣爆彈', visualModel: 'orb', fxStyle: 'spirit_bomb', badge: '🔥 動漫', desc: '吸收周圍元氣粒子的青白巨球' },
-    { id: 'fx:table_flip', label: '認真掀桌岩塊', visualModel: 'grenade', fxStyle: 'table_flip', badge: '🔥 動漫', desc: '翻滾裂紋巨岩＋砸地龜裂大坑' },
-    { id: 'fx:shrine_domain', label: '伏魔斬擊領域', visualModel: 'ring', fxStyle: 'shrine_domain', autoModifier: 'burnZone', badge: '🔥 動漫', desc: '暗紅咒文結界＋解/捌紅黑斬線（自動搭燃燒區）' },
-    { id: 'fx:gravity_vortex', label: '重力黑洞漩渦', visualModel: 'orb', fxStyle: 'gravity_vortex', autoModifier: 'vortex', badge: '🔥 動漫', desc: '紫黑奇點持續把敵人吸向中心（自動搭黑洞）' },
+    { id: 'fx:spirit_bomb', label: '超元氣爆彈', visualModel: 'orb', fxStyle: 'spirit_bomb', badge: '動漫', desc: '吸收周圍元氣粒子的青白巨球' },
+    { id: 'fx:table_flip', label: '認真掀桌岩塊', visualModel: 'grenade', fxStyle: 'table_flip', badge: '動漫', desc: '翻滾裂紋巨岩＋砸地龜裂大坑' },
+    { id: 'fx:shrine_domain', label: '伏魔斬擊領域', visualModel: 'ring', fxStyle: 'shrine_domain', autoModifier: 'burnZone', badge: '動漫', desc: '暗紅咒文結界＋解/捌紅黑斬線（自動搭燃燒區）' },
+    { id: 'fx:gravity_vortex', label: '重力黑洞漩渦', visualModel: 'orb', fxStyle: 'gravity_vortex', autoModifier: 'vortex', badge: '動漫', desc: '紫黑奇點持續把敵人吸向中心（自動搭黑洞）' },
     { id: 'custom', label: '自訂多邊形', visualModel: 'custom', fxStyle: '', badge: 'JSON' },
   ],
   dash: [
+    { id: 'fx:skate_slide', label: '殘影滑步', visualModel: 'blade', fxStyle: 'skate_slide', badge: '街頭', desc: '細銳雙軌滑步氣流＋俐落街頭風切殘影' },
+    { id: 'fx:razor_dash', label: '貼臉剃刀斬', visualModel: 'blade', fxStyle: 'razor_dash', forceDamage: true, badge: '街頭', desc: '極薄銀紅雙刃剃刀弦月斬＋十字閃光' },
+    { id: 'fx:street_drift', label: '四連街頭漂移', visualModel: 'blade', fxStyle: 'street_drift', badge: '街頭', desc: '雙胎漂移白煙＋金黃折線衝刺箭頭' },
     { id: 'blade', label: '光束斬刃', visualModel: 'blade', fxStyle: '', badge: '經典' },
-    { id: 'fx:serious_punch', label: '認真一擊紅鐵拳', visualModel: 'blade', fxStyle: 'serious_punch', forceDamage: true, badge: '🔥 動漫', desc: '超巨大紅手套漫畫鐵拳＋音爆衝擊錐' },
-    { id: 'fx:thunder_iaido', label: '霹靂居合閃電', visualModel: 'blade', fxStyle: 'thunder_iaido', autoModifier: 'iaido', forceDamage: true, badge: '🔥 動漫', desc: '金電折線軌跡＋收刀一閃三連斬（自動搭居合）' },
-    { id: 'fx:instant_tp', label: '瞬間移動星閃', visualModel: 'blade', fxStyle: 'instant_tp', badge: '🔥 動漫', desc: '空間波紋＋落點八芒星閃光' },
-    { id: 'fx:log_bomb', label: '替身原木起爆符', visualModel: 'blade', fxStyle: 'log_bomb', autoModifier: 'dropBomb', badge: '🔥 動漫', desc: '白煙留貼著「爆」字符的原木（自動搭起爆符）' },
+    { id: 'fx:serious_punch', label: '認真一擊紅鐵拳', visualModel: 'blade', fxStyle: 'serious_punch', forceDamage: true, badge: '動漫', desc: '超巨大紅手套漫畫鐵拳＋音爆衝擊錐' },
+    { id: 'fx:thunder_iaido', label: '霹靂居合閃電', visualModel: 'blade', fxStyle: 'thunder_iaido', autoModifier: 'iaido', forceDamage: true, badge: '動漫', desc: '金電折線軌跡＋收刀一閃三連斬（自動搭居合）' },
+    { id: 'fx:instant_tp', label: '瞬間移動星閃', visualModel: 'blade', fxStyle: 'instant_tp', badge: '動漫', desc: '空間波紋＋落點八芒星閃光' },
+    { id: 'fx:log_bomb', label: '替身原木起爆符', visualModel: 'blade', fxStyle: 'log_bomb', autoModifier: 'dropBomb', badge: '動漫', desc: '白煙留貼著「爆」字符的原木（自動搭起爆符）' },
     { id: 'custom', label: '自訂多邊形', visualModel: 'custom', fxStyle: '', badge: 'JSON' },
   ],
   shield: [
+    { id: 'fx:boombox_barrier', label: '反彈電音罩', visualModel: 'ring', fxStyle: 'boombox_barrier', badge: '街頭', desc: '隨節奏跳動的環形音浪等化器力場' },
+    { id: 'fx:riot_wall', label: '硬派防爆牆', visualModel: 'ring', fxStyle: 'riot_wall', badge: '街頭', desc: '戰術防爆裝甲盾＋觀察窗與警示斜紋' },
     { id: 'ring', label: '脈衝光環', visualModel: 'ring', fxStyle: '', badge: '經典' },
-    { id: 'fx:infinity_barrier', label: '無下限六角力場', visualModel: 'ring', fxStyle: 'infinity_barrier', badge: '🔥 動漫', desc: '旋轉青藍六角蜂巢幾何力場' },
-    { id: 'fx:the_world', label: '世界黃金時鐘', visualModel: 'ring', fxStyle: 'the_world', autoModifier: 'timeStop', badge: '🔥 動漫', desc: '黃金齒輪鐘面局部時間停止（自動搭時停）' },
-    { id: 'fx:thunder_aura', label: '雷之呼吸電弧', visualModel: 'ring', fxStyle: 'thunder_aura', badge: '🔥 動漫', desc: '周身跳動的金色鋸齒雷電纏繞' },
-    { id: 'fx:hero_cape', label: '英雄白披風霸氣', visualModel: 'ring', fxStyle: 'hero_cape', badge: '🔥 動漫', desc: '身後迎風飄動的純白漫畫披風＋金環' },
+    { id: 'fx:infinity_barrier', label: '無下限六角力場', visualModel: 'ring', fxStyle: 'infinity_barrier', badge: '動漫', desc: '旋轉青藍六角蜂巢幾何力場' },
+    { id: 'fx:the_world', label: '世界黃金時鐘', visualModel: 'ring', fxStyle: 'the_world', autoModifier: 'timeStop', badge: '動漫', desc: '黃金齒輪鐘面局部時間停止（自動搭時停）' },
+    { id: 'fx:thunder_aura', label: '雷之呼吸電弧', visualModel: 'ring', fxStyle: 'thunder_aura', badge: '動漫', desc: '周身跳動的金色鋸齒雷電纏繞' },
+    { id: 'fx:hero_cape', label: '英雄白披風霸氣', visualModel: 'ring', fxStyle: 'hero_cape', badge: '動漫', desc: '身後迎風飄動的純白漫畫披風＋金環' },
     { id: 'custom', label: '自訂多邊形', visualModel: 'custom', fxStyle: '', badge: 'JSON' },
   ],
   summon: [
+    { id: 'fx:clockwork_bot', label: '暴走發條機', visualModel: 'drone', fxStyle: 'clockwork_bot', badge: '街頭', desc: '發條越轉越快（最高 2.15×）＋撞牆反彈衝撞 BONK!＋到期自爆噴射 4 顆彈牆飛輪' },
+    { id: 'fx:tail_cannon', label: '迷你跟屁砲', visualModel: 'turret', fxStyle: 'tail_cannon', badge: '街頭', desc: '粗砲管＋噴火推進器的兇悍浮空小重砲' },
+    { id: 'fx:mad_dogs', label: '街頭瘋狗隊', visualModel: 'swarmer', fxStyle: 'mad_dogs', badge: '街頭', desc: '三路包抄＋壓低蓄力飛撲啃咬 CHOMP!＋減速並觸發狼群狂暴圍咬' },
     { id: 'drone', label: '浮游砲機兵', visualModel: 'drone', fxStyle: '', badge: '經典' },
     { id: 'turret', label: '重裝三角機兵', visualModel: 'turret', fxStyle: '', badge: '經典' },
     { id: 'swarmer', label: '突擊蜂群機', visualModel: 'swarmer', fxStyle: '', badge: '經典' },
-    { id: 'fx:stand_spirit', label: '白金肌肉替身', visualModel: 'turret', fxStyle: 'stand_spirit', autoModifier: 'mirror', badge: '🔥 動漫', desc: '身旁浮空紫金肌肉替身＋連揮飛拳（自動搭替身）' },
-    { id: 'fx:shadow_clone', label: '本人造型影分身', visualModel: 'swarmer', fxStyle: 'shadow_clone', badge: '🔥 動漫', desc: '白煙召喚套用你本人造型的迷你影分身' },
+    { id: 'fx:stand_spirit', label: '白金肌肉替身', visualModel: 'turret', fxStyle: 'stand_spirit', autoModifier: 'mirror', badge: '動漫', desc: '身旁浮空紫金肌肉替身＋連揮飛拳（自動搭替身）' },
+    { id: 'fx:shadow_clone', label: '本人造型影分身', visualModel: 'swarmer', fxStyle: 'shadow_clone', badge: '動漫', desc: '白煙召喚套用你本人造型的迷你影分身' },
     { id: 'custom', label: '自訂多邊形', visualModel: 'custom', fxStyle: '', badge: 'JSON' },
   ],
   melee: [
+    { id: 'fx:street_pipe', label: '街頭鐵管斬', visualModel: 'blade', fxStyle: 'street_pipe', badge: '街頭', desc: '彎頭鍍鋅鐵管二段重敲＋破盾 1.8×＋BONK! 短暈眩' },
     { id: 'blade', label: '光束大刀', visualModel: 'blade', fxStyle: '', badge: '經典' },
-    { id: 'fx:zangetsu', label: '月牙斬月刀', visualModel: 'blade', fxStyle: 'zangetsu', autoModifier: 'swordWave', badge: '🔥 動漫', desc: '黑紅锯齒月牙重斬＋噴射暗紅劍氣波（自動搭劍氣）' },
-    { id: 'fx:santoryu', label: '三刀流鬼斬', visualModel: 'blade', fxStyle: 'santoryu', autoModifier: 'deflect', badge: '🔥 動漫', desc: '翠綠三層交錯霸氣刀弧＋精準彈反飛彈（自動搭斬彈）' },
-    { id: 'fx:chainsaw', label: '雙手電鋸狂舞', visualModel: 'blade', fxStyle: 'chainsaw', autoModifier: 'whirlwind', badge: '🔥 動漫', desc: '橘紅電鋸齒輪 360° 迴轉狂鋸＋金屬火花（自動搭旋風）' },
-    { id: 'fx:water_breath', label: '水之呼吸刀弧', visualModel: 'blade', fxStyle: 'water_breath', badge: '🔥 動漫', desc: '浮世繪青藍浪濤水龍刀弧＋白色浪花飛濺' },
+    { id: 'fx:zangetsu', label: '月牙斬月刀', visualModel: 'blade', fxStyle: 'zangetsu', autoModifier: 'swordWave', badge: '動漫', desc: '黑紅锯齒月牙重斬＋噴射暗紅劍氣波（自動搭劍氣）' },
+    { id: 'fx:santoryu', label: '三刀流鬼斬', visualModel: 'blade', fxStyle: 'santoryu', autoModifier: 'deflect', badge: '動漫', desc: '翠綠三層交錯霸氣刀弧＋精準彈反飛彈（自動搭斬彈）' },
+    { id: 'fx:chainsaw', label: '雙手電鋸狂舞', visualModel: 'blade', fxStyle: 'chainsaw', autoModifier: 'whirlwind', badge: '動漫', desc: '橘紅電鋸齒輪 360° 迴轉狂鋸＋金屬火花（自動搭旋風）' },
+    { id: 'fx:water_breath', label: '水之呼吸刀弧', visualModel: 'blade', fxStyle: 'water_breath', badge: '動漫', desc: '浮世繪青藍浪濤水龍刀弧＋白色浪花飛濺' },
     { id: 'custom', label: '自訂多邊形', visualModel: 'custom', fxStyle: '', badge: 'JSON' },
   ],
   tether: [
     { id: 'hook', label: '能量鉤爪', visualModel: 'hook', fxStyle: '', badge: '經典' },
-    { id: 'fx:kurapika_chain', label: '審判律法鎖鏈', visualModel: 'hook', fxStyle: 'kurapika_chain', autoModifier: 'soulBind', badge: '🔥 動漫', desc: '白銀菱尖審判鎖鏈拴住敵人 2.5 秒（自動搭拴鏈）' },
-    { id: 'fx:odm_grapple', label: '立體機動鋼索', visualModel: 'hook', fxStyle: 'odm_grapple', autoModifier: 'wallZip', badge: '🔥 動漫', desc: '雙鋼索鐵錨勾牆高速飛躍＋白色蒸氣噴射（自動搭勾牆）' },
-    { id: 'fx:boogie_woogie', label: '不義遊戲換位', visualModel: 'hook', fxStyle: 'boogie_woogie', autoModifier: 'swap', badge: '🔥 動漫', desc: '紫青拍手空間衝擊波瞬間互換座標（自動搭換位）' },
-    { id: 'fx:shadow_bind', label: '影子模仿束縛', visualModel: 'hook', fxStyle: 'shadow_bind', badge: '🔥 動漫', desc: '貼地蔓延的純黑鋸齒影刺拉回敵人' },
+    { id: 'fx:kurapika_chain', label: '審判律法鎖鏈', visualModel: 'hook', fxStyle: 'kurapika_chain', autoModifier: 'soulBind', badge: '動漫', desc: '白銀菱尖審判鎖鏈拴住敵人 2.5 秒（自動搭拴鏈）' },
+    { id: 'fx:odm_grapple', label: '立體機動鋼索', visualModel: 'hook', fxStyle: 'odm_grapple', autoModifier: 'wallZip', badge: '動漫', desc: '雙鋼索鐵錨勾牆高速飛躍＋白色蒸氣噴射（自動搭勾牆）' },
+    { id: 'fx:boogie_woogie', label: '不義遊戲換位', visualModel: 'hook', fxStyle: 'boogie_woogie', autoModifier: 'swap', badge: '動漫', desc: '紫青拍手空間衝擊波瞬間互換座標（自動搭換位）' },
+    { id: 'fx:shadow_bind', label: '影子模仿束縛', visualModel: 'hook', fxStyle: 'shadow_bind', badge: '動漫', desc: '貼地蔓延的純黑鋸齒影刺拉回敵人' },
     { id: 'custom', label: '自訂多邊形', visualModel: 'custom', fxStyle: '', badge: 'JSON' },
   ],
 };
@@ -290,7 +350,7 @@ export const ULT_LIMITS = {
 export const ULTIMATE_CATALOG = {
   kame_beam: {
     id: 'kame_beam',
-    icon: '⚡',
+    icon: 'bolt',
     short: '龜派砲',
     name: '終極龜派氣功',
     color: '#00D4FF',
@@ -300,7 +360,7 @@ export const ULTIMATE_CATALOG = {
   },
   shrine_domain: {
     id: 'shrine_domain',
-    icon: '🔮',
+    icon: 'ult',
     short: '伏魔殿',
     name: '領域展開・伏魔殿',
     color: '#FF1E6E',
@@ -310,7 +370,7 @@ export const ULTIMATE_CATALOG = {
   },
   the_world: {
     id: 'the_world',
-    icon: '⭐',
+    icon: 'clock',
     short: '時停',
     name: 'THE WORLD・時停',
     color: '#FFE600',
@@ -320,7 +380,7 @@ export const ULTIMATE_CATALOG = {
   },
   serious_punch: {
     id: 'serious_punch',
-    icon: '👊',
+    icon: 'fire',
     short: '認真拳',
     name: '必殺・認真一拳',
     color: '#FF3B30',
@@ -330,7 +390,7 @@ export const ULTIMATE_CATALOG = {
   },
   meteor_drop: {
     id: 'meteor_drop',
-    icon: '☄️',
+    icon: 'aoe',
     short: '隕石',
     name: '天礙震星・隕石',
     color: '#FF6B00',
@@ -340,7 +400,7 @@ export const ULTIMATE_CATALOG = {
   },
   super_awaken: {
     id: 'super_awaken',
-    icon: '🔥',
+    icon: 'star',
     short: '覺醒',
     name: '超級覺醒・爆氣',
     color: '#B8FF00',
@@ -415,11 +475,13 @@ export function evaluateUltimate(rawUlt) {
       stopRadius: Math.round(265 + tScale * 215),
       stopDuration: Math.round((1.6 + tDur * 1.8) * 10) / 10,
       stopFinishDamage: Math.round(32 + tPow * 52),
-      // serious_punch
-      punchDamage: Math.round(78 + tPow * 88),
-      punchWidth: Math.round(62 + tScale * 68),
-      punchLength: Math.round(290 + tDur * 230),
-      punchKnockback: Math.round(320 + tPow * 260),
+      // serious_punch (MEGA CONE SHOCKWAVE: half-arena expanding cone + devastating red-fist core!)
+      punchDamage: Math.round(86 + tPow * 92),
+      punchWidth: Math.round(108 + tScale * 86),
+      punchLength: Math.round(640 + tDur * 300),
+      punchConeHalfAngle: Math.round((0.36 + tScale * 0.16) * 100) / 100,
+      punchCoreRange: 235,
+      punchKnockback: Math.round(380 + tPow * 280),
       // meteor_drop
       meteorDamage: Math.round(72 + tPow * 84),
       meteorRadius: Math.round(115 + tScale * 105),
@@ -492,7 +554,8 @@ export function sanitizeSkill(raw, fallbackName = '自訂技能') {
   const dashSegments = Math.round(clamp(Number(raw?.dashSegments) || 1, SKILL_LIMITS.dashSegments.min, SKILL_LIMITS.dashSegments.max));
   const summonCount = Math.round(clamp(Number(raw?.summonCount) || 1, SKILL_LIMITS.summonCount.min, SKILL_LIMITS.summonCount.max));
   const hasDamage = raw?.hasDamage === undefined ? true : Boolean(raw.hasDamage);
-  const color = typeof raw?.color === 'string' && /^#[0-9a-fA-F]{6}$/.test(raw.color) ? raw.color : '#38e8ff';
+  const color = typeof raw?.color === 'string' && /^#[0-9a-fA-F]{6}$/.test(raw.color) ? raw.color : '#1D5BFF';
+  const chroma = sanitizeChroma(raw?.chroma, color);
   const name = (typeof raw?.name === 'string' && raw.name.trim().slice(0, 14)) || fallbackName;
   const visualModel = SKILL_VISUAL_MODELS[raw?.visualModel] ? raw.visualModel : DEFAULT_MODEL_BY_TYPE[type];
   const customPolygon = visualModel === 'custom' ? sanitizeCustomPolygon(raw?.customPolygon) : null;
@@ -502,6 +565,7 @@ export function sanitizeSkill(raw, fallbackName = '自訂技能') {
   const animeTag = typeof raw?.animeTag === 'string' ? raw.animeTag.trim().slice(0, 14) : '';
   const fxStyle = typeof raw?.fxStyle === 'string' ? raw.fxStyle.trim().slice(0, 28) : '';
   const modDef = getModifierDef(type, raw?.modifier);
+  const meleeShape = type === 'melee' ? getMeleeShapeDef(raw?.meleeShape).id : 'cone';
 
   return {
     skillId,
@@ -511,6 +575,7 @@ export function sanitizeSkill(raw, fallbackName = '自訂技能') {
     name,
     type,
     modifier: modDef.id,
+    meleeShape,
     damage,
     size,
     speedRange,
@@ -520,6 +585,7 @@ export function sanitizeSkill(raw, fallbackName = '自訂技能') {
     summonCount,
     hasDamage,
     color,
+    chroma,
     visualModel,
     customPolygon,
   };
@@ -747,7 +813,8 @@ export function evaluateSkill(rawSkill) {
 
   const typeMod = SKILL_CATEGORIES[s.type].costMod;
   const modDef = getModifierDef(s.type, s.modifier);
-  const modifierCost = modDef.cost;
+  const meleeShapeDef = s.type === 'melee' ? getMeleeShapeDef(s.meleeShape) : null;
+  const modifierCost = modDef.cost + (meleeShapeDef ? meleeShapeDef.cost : 0);
   const rawTotal = typeMod * (damageCost + sizeCost + speedRangeCost + cooldownCost + countCost + synergyCost) + modifierCost;
   const totalCost = Math.round(rawTotal);
   const remaining = BUDGET_MAX - totalCost;
@@ -796,6 +863,7 @@ export function evaluateSkill(rawSkill) {
       maxActiveMinions,
       meleeRadius,
       meleeArc,
+      meleeShape: s.meleeShape || 'cone',
       meleeWaveRange,
       meleeWaveSpeed,
       tetherDamage,
@@ -903,14 +971,15 @@ export function validateBuild(build) {
 
 // Default Free-Form Starting 3-Skill + 1 Ultimate Loadout (Strictly 3 Distinct Built-In Skills!)
 export const DEFAULT_LOADOUT = {
-  name: '自由配裝',
+  name: '街頭改裝組',
   accent: '#1D5BFF',
   ultimate: { ...DEFAULT_ULTIMATE },
   skills: [
     {
       skillId: 'builtin_plasma_pulse',
       source: 'builtin',
-      name: '電漿脈衝彈',
+      name: '爆裂釘槍',
+      fxStyle: 'nail_gun',
       type: 'projectile',
       damage: 34,
       size: 24,
@@ -927,7 +996,8 @@ export const DEFAULT_LOADOUT = {
     {
       skillId: 'builtin_frag_grenade',
       source: 'builtin',
-      name: '高爆手榴彈',
+      name: '跳跳塗鴉彈',
+      fxStyle: 'spray_can',
       type: 'aoe',
       damage: 56,
       size: 62,
@@ -944,7 +1014,8 @@ export const DEFAULT_LOADOUT = {
     {
       skillId: 'builtin_drone_swarm',
       source: 'builtin',
-      name: '浮游機兵群',
+      name: '暴走發條機',
+      fxStyle: 'clockwork_bot',
       type: 'summon',
       damage: 42,
       size: 46,
@@ -961,21 +1032,23 @@ export const DEFAULT_LOADOUT = {
   ],
 };
 
-// Built-in Starter Skill Library (13 Distinct Built-In Skills across all 5 Categories — No Class Locks!)
+// Built-in Starter Skill Library (Street-Comic Human-Crafted Naming — No Generic AI Sci-Fi Jargon!)
 export const SKILL_BLUEPRINTS = [
-  { skillId: 'builtin_plasma_pulse', source: 'builtin', name: '電漿脈衝彈', type: 'projectile', damage: 34, size: 24, speedRange: 78, cooldown: 0.9, count: 2, dashSegments: 1, summonCount: 1, hasDamage: true, color: '#1D5BFF', visualModel: 'shard' },
-  { skillId: 'builtin_rail_piercer', source: 'builtin', name: '磁軌穿甲彈', type: 'projectile', damage: 74, size: 24, speedRange: 94, cooldown: 1.4, count: 1, dashSegments: 1, summonCount: 1, hasDamage: true, color: '#1D5BFF', visualModel: 'shard' },
-  { skillId: 'builtin_scatter_orb', source: 'builtin', name: '散射光球', type: 'projectile', damage: 16, size: 22, speedRange: 70, cooldown: 0.7, count: 5, dashSegments: 1, summonCount: 1, hasDamage: true, color: '#FFE600', visualModel: 'orb' },
-  { skillId: 'builtin_frag_grenade', source: 'builtin', name: '高爆手榴彈', type: 'aoe', damage: 56, size: 62, speedRange: 74, cooldown: 2.25, count: 1, dashSegments: 1, summonCount: 1, hasDamage: true, color: '#FF1E6E', visualModel: 'grenade' },
-  { skillId: 'builtin_cluster_bomb', source: 'builtin', name: '連發集束雷', type: 'aoe', damage: 24, size: 32, speedRange: 68, cooldown: 2.35, count: 3, dashSegments: 1, summonCount: 1, hasDamage: true, color: '#FF6B00', visualModel: 'grenade' },
-  { skillId: 'builtin_dash_blink', source: 'builtin', name: '雙段無傷閃步', type: 'dash', damage: 10, size: 10, speedRange: 74, cooldown: 1.5, count: 1, dashSegments: 2, summonCount: 1, hasDamage: false, color: '#00D4FF', visualModel: 'blade' },
-  { skillId: 'builtin_phantom_slash', source: 'builtin', name: '二段幻影斬', type: 'dash', damage: 34, size: 42, speedRange: 66, cooldown: 1.4, count: 1, dashSegments: 2, summonCount: 1, hasDamage: true, color: '#FF1E6E', visualModel: 'blade' },
-  { skillId: 'builtin_quad_step', source: 'builtin', name: '四段極速閃', type: 'dash', damage: 10, size: 10, speedRange: 54, cooldown: 2.2, count: 1, dashSegments: 4, summonCount: 1, hasDamage: false, color: '#FFE600', visualModel: 'blade' },
-  { skillId: 'builtin_ion_shield', source: 'builtin', name: '離子反震盾', type: 'shield', damage: 28, size: 66, speedRange: 54, cooldown: 3.1, count: 1, dashSegments: 1, summonCount: 1, hasDamage: true, color: '#00D4FF', visualModel: 'ring' },
-  { skillId: 'builtin_aegis_wall', source: 'builtin', name: '絕對防禦罩', type: 'shield', damage: 10, size: 84, speedRange: 72, cooldown: 3.1, count: 1, dashSegments: 1, summonCount: 1, hasDamage: false, color: '#1D5BFF', visualModel: 'ring' },
-  { skillId: 'builtin_drone_swarm', source: 'builtin', name: '浮游機兵群', type: 'summon', damage: 42, size: 46, speedRange: 54, cooldown: 3.4, count: 1, dashSegments: 1, summonCount: 2, hasDamage: true, color: '#B8FF00', visualModel: 'drone' },
-  { skillId: 'builtin_heavy_turret', source: 'builtin', name: '重砲浮游機', type: 'summon', damage: 64, size: 70, speedRange: 62, cooldown: 3.6, count: 1, dashSegments: 1, summonCount: 1, hasDamage: true, color: '#B8FF00', visualModel: 'turret' },
-  { skillId: 'builtin_assault_swarm', source: 'builtin', name: '突擊蜂群', type: 'summon', damage: 30, size: 26, speedRange: 52, cooldown: 3.5, count: 1, dashSegments: 1, summonCount: 3, hasDamage: true, color: '#FFE600', visualModel: 'swarmer' },
+  { skillId: 'builtin_plasma_pulse', source: 'builtin', name: '爆裂釘槍', fxStyle: 'nail_gun', type: 'projectile', damage: 34, size: 24, speedRange: 78, cooldown: 0.9, count: 2, dashSegments: 1, summonCount: 1, hasDamage: true, color: '#1D5BFF', visualModel: 'shard' },
+  { skillId: 'builtin_rail_piercer', source: 'builtin', name: '重管狙擊砲', fxStyle: 'heavy_sniper', type: 'projectile', damage: 74, size: 24, speedRange: 94, cooldown: 1.4, count: 1, dashSegments: 1, summonCount: 1, hasDamage: true, color: '#1D5BFF', visualModel: 'shard' },
+  { skillId: 'builtin_scatter_orb', source: 'builtin', name: '三連碎骨散彈', fxStyle: 'bone_buckshot', type: 'projectile', damage: 16, size: 22, speedRange: 70, cooldown: 0.7, count: 5, dashSegments: 1, summonCount: 1, hasDamage: true, color: '#FFE600', visualModel: 'orb' },
+  { skillId: 'builtin_frag_grenade', source: 'builtin', name: '跳跳塗鴉彈', fxStyle: 'spray_can', type: 'aoe', damage: 56, size: 62, speedRange: 74, cooldown: 2.25, count: 1, dashSegments: 1, summonCount: 1, hasDamage: true, color: '#FF1E6E', visualModel: 'grenade' },
+  { skillId: 'builtin_cluster_bomb', source: 'builtin', name: '震地大鐵球', fxStyle: 'wrecking_ball', type: 'aoe', damage: 24, size: 32, speedRange: 68, cooldown: 2.35, count: 3, dashSegments: 1, summonCount: 1, hasDamage: true, color: '#FF6B00', visualModel: 'grenade' },
+  { skillId: 'builtin_dash_blink', source: 'builtin', name: '殘影滑步', fxStyle: 'skate_slide', type: 'dash', damage: 10, size: 10, speedRange: 74, cooldown: 1.5, count: 1, dashSegments: 2, summonCount: 1, hasDamage: false, color: '#00D4FF', visualModel: 'blade' },
+  { skillId: 'builtin_phantom_slash', source: 'builtin', name: '貼臉剃刀斬', fxStyle: 'razor_dash', type: 'dash', damage: 34, size: 42, speedRange: 66, cooldown: 1.4, count: 1, dashSegments: 2, summonCount: 1, hasDamage: true, color: '#FF1E6E', visualModel: 'blade' },
+  { skillId: 'builtin_quad_step', source: 'builtin', name: '四連街頭漂移', fxStyle: 'street_drift', type: 'dash', damage: 10, size: 10, speedRange: 54, cooldown: 2.2, count: 1, dashSegments: 4, summonCount: 1, hasDamage: false, color: '#FFE600', visualModel: 'blade' },
+  { skillId: 'builtin_ion_shield', source: 'builtin', name: '反彈電音罩', fxStyle: 'boombox_barrier', type: 'shield', damage: 28, size: 66, speedRange: 54, cooldown: 3.1, count: 1, dashSegments: 1, summonCount: 1, hasDamage: true, color: '#00D4FF', visualModel: 'ring' },
+  { skillId: 'builtin_aegis_wall', source: 'builtin', name: '硬派防爆牆', fxStyle: 'riot_wall', type: 'shield', damage: 10, size: 84, speedRange: 72, cooldown: 3.1, count: 1, dashSegments: 1, summonCount: 1, hasDamage: false, color: '#1D5BFF', visualModel: 'ring' },
+  { skillId: 'builtin_drone_swarm', source: 'builtin', name: '暴走發條機', fxStyle: 'clockwork_bot', type: 'summon', damage: 42, size: 46, speedRange: 54, cooldown: 3.4, count: 1, dashSegments: 1, summonCount: 2, hasDamage: true, color: '#B8FF00', visualModel: 'drone' },
+  { skillId: 'builtin_heavy_turret', source: 'builtin', name: '迷你跟屁砲', fxStyle: 'tail_cannon', type: 'summon', damage: 64, size: 70, speedRange: 62, cooldown: 3.6, count: 1, dashSegments: 1, summonCount: 1, hasDamage: true, color: '#B8FF00', visualModel: 'turret' },
+  { skillId: 'builtin_assault_swarm', source: 'builtin', name: '街頭瘋狗隊', fxStyle: 'mad_dogs', type: 'summon', damage: 30, size: 26, speedRange: 52, cooldown: 3.5, count: 1, dashSegments: 1, summonCount: 3, hasDamage: true, color: '#FFE600', visualModel: 'swarmer' },
+  { skillId: 'builtin_basic_blade', source: 'builtin', name: '街頭鐵管斬', fxStyle: 'street_pipe', type: 'melee', modifier: 'none', meleeShape: 'cone', damage: 34, size: 52, speedRange: 56, cooldown: 1.25, count: 1, dashSegments: 2, summonCount: 1, hasDamage: true, color: '#FFE600', visualModel: 'blade' },
+  { skillId: 'builtin_basic_hook', source: 'builtin', name: '廢鐵鉤爪', type: 'tether', modifier: 'none', damage: 28, size: 52, speedRange: 64, cooldown: 2.3, count: 1, dashSegments: 1, summonCount: 1, hasDamage: true, color: '#00D4FF', visualModel: 'hook' },
 
   // ===== 6 ANIME HOMAGE SETS — 18 CLASSIFIED SKILLS (ALL <= 100 PTS!) =====
   // 1. 🔮 咒術・無下限領域
@@ -1021,6 +1094,38 @@ export const SKILL_BLUEPRINTS = [
   { skillId: 'anime_shadow_bind', source: 'anime', animeTag: '忍道風', fxStyle: 'shadow_bind', name: '影子模仿束縛', type: 'tether', modifier: 'none', damage: 40, size: 64, speedRange: 72, cooldown: 2.1, count: 1, dashSegments: 1, summonCount: 1, hasDamage: true, color: '#1D5BFF', visualModel: 'hook' },
 ];
 
+// Beginner-Friendly One-Click Starter Loadouts (4 Distinct Zero-Duplicate Street Archetypes)
+export const STARTER_LOADOUTS = [
+  {
+    id: 'starter_balanced',
+    name: '街頭全能菜鳥',
+    stars: 'LV.1 簡單',
+    desc: '爆裂釘槍點射＋跳跳塗鴉彈炸人＋殘影滑步保命，一秒上手',
+    skillIds: ['builtin_plasma_pulse', 'builtin_frag_grenade', 'builtin_dash_blink'],
+  },
+  {
+    id: 'starter_artillery',
+    name: '拆遷重砲手',
+    stars: 'LV.2 進階',
+    desc: '重管狙擊砲＋震地大鐵球連轟＋反彈電音罩，專炸掩體後敵人',
+    skillIds: ['builtin_rail_piercer', 'builtin_cluster_bomb', 'builtin_ion_shield'],
+  },
+  {
+    id: 'starter_assassin',
+    name: '滑步剃刀流',
+    stars: 'LV.3 秀操作',
+    desc: '街頭鐵管斬劈子彈＋貼臉剃刀斬＋四連街頭漂移，貼臉連閃秀爆',
+    skillIds: ['builtin_basic_blade', 'builtin_phantom_slash', 'builtin_quad_step'],
+  },
+  {
+    id: 'starter_fortress',
+    name: '發條龜殼陣',
+    stars: 'LV.1 簡單',
+    desc: '暴走發條機圍毆＋硬派防爆牆撐坦＋廢鐵鉤爪把對手拉進來扁',
+    skillIds: ['builtin_drone_swarm', 'builtin_aegis_wall', 'builtin_basic_hook'],
+  },
+];
+
 export function cloneBuild(src) {
   return JSON.parse(JSON.stringify(src));
 }
@@ -1049,7 +1154,8 @@ export function describeSkillTags(rawSkill) {
     if (ev.physics.minionHp >= 95) tags.push('重裝砲台');
     else if (s.summonCount >= 3) tags.push('蜂群壓制');
   } else if (s.type === 'melee') {
-    tags.push(s.dashSegments > 1 ? `${s.dashSegments}段連斬` : '重斬劈彈');
+    const shLbl = getMeleeShapeDef(s.meleeShape).label;
+    tags.push(s.dashSegments > 1 ? `${s.dashSegments}段${shLbl}斬` : `${shLbl}劈彈`);
     if (ev.physics.meleeRadius >= 125) tags.push('超大刀弧');
     else if (s.cooldown <= 1.2) tags.push('快刀連擊');
   } else if (s.type === 'tether') {
@@ -1113,6 +1219,8 @@ export function exportBuildCode(build) {
       sk.skillId || null,
       sk.modifier || 'none',
       sk.fxStyle || '',
+      sk.chroma || sanitizeChroma(null, sk.color),
+      sk.meleeShape || 'cone',
     ]),
     u: b.ultimate ? [b.ultimate.type, b.ultimate.power, b.ultimate.scale, b.ultimate.duration, b.ultimate.chargeSpeed] : null,
   };
@@ -1152,6 +1260,8 @@ export function importBuildCode(rawCode) {
         skillId: arr[13] || undefined,
         modifier: arr[14] || 'none',
         fxStyle: arr[15] || '',
+        chroma: arr[16] || undefined,
+        meleeShape: arr[17] || 'cone',
       })),
       ultimate: Array.isArray(parsed.u)
         ? { type: parsed.u[0], power: parsed.u[1], scale: parsed.u[2], duration: parsed.u[3], chargeSpeed: parsed.u[4] }
@@ -1179,17 +1289,27 @@ export function drawSkillProjectile(ctx, x, y, angle, radius, color, visualModel
   ctx.translate(x, y);
   ctx.rotate(angle);
 
-  // Sharp trapezoid comic speed wake behind bullet
-  const wakeLen = Math.max(18, radius * 2.6);
+  // Sharp trapezoid comic speed wake behind bullet (heavy sniper shots get elongated supersonic streak!)
+  const isHeavy = radius >= 11;
+  const wakeLen = isHeavy ? Math.max(38, radius * 4.2) : Math.max(18, radius * 2.6);
   ctx.fillStyle = color;
-  ctx.globalAlpha = 0.38;
+  ctx.globalAlpha = isHeavy ? 0.5 : 0.38;
   ctx.beginPath();
-  ctx.moveTo(0, -radius * 0.72);
-  ctx.lineTo(-wakeLen, -radius * 0.16);
-  ctx.lineTo(-wakeLen, radius * 0.16);
-  ctx.lineTo(0, radius * 0.72);
+  ctx.moveTo(0, -radius * (isHeavy ? 0.45 : 0.72));
+  ctx.lineTo(-wakeLen, -radius * 0.12);
+  ctx.lineTo(-wakeLen, radius * 0.12);
+  ctx.lineTo(0, radius * (isHeavy ? 0.45 : 0.72));
   ctx.closePath();
   ctx.fill();
+  if (isHeavy) {
+    ctx.strokeStyle = '#FFFFFF';
+    ctx.lineWidth = 1.6;
+    ctx.globalAlpha = 0.85;
+    ctx.beginPath();
+    ctx.moveTo(-wakeLen * 0.9, 0);
+    ctx.lineTo(0, 0);
+    ctx.stroke();
+  }
   ctx.globalAlpha = 1;
 
   // Hard offset black drop shadow
@@ -1204,7 +1324,7 @@ export function drawSkillProjectile(ctx, x, y, angle, radius, color, visualModel
   // Main inked projectile body
   ctx.fillStyle = color;
   ctx.strokeStyle = '#111111';
-  ctx.lineWidth = 2.6;
+  ctx.lineWidth = 1.8;
   ctx.lineJoin = 'round';
 
   if (visualModel === 'custom' && Array.isArray(customPolygon) && customPolygon.length >= 3) {
@@ -1278,7 +1398,7 @@ export function drawThrownGrenade(ctx, g) {
 
   ctx.fillStyle = '#232323';
   ctx.strokeStyle = '#111111';
-  ctx.lineWidth = 3;
+  ctx.lineWidth = 1.9;
 
   if (g.visualModel === 'custom' && Array.isArray(g.customPolygon) && g.customPolygon.length >= 3) {
     ctx.fillStyle = g.color;
@@ -1336,7 +1456,7 @@ export function drawSummonMinion(ctx, m) {
   const fill = m.flash > 0 ? '#FFFFFF' : m.color;
   ctx.fillStyle = fill;
   ctx.strokeStyle = '#111111';
-  ctx.lineWidth = 2.6;
+  ctx.lineWidth = 1.8;
   ctx.lineJoin = 'round';
 
   const r = m.radius;
@@ -1426,11 +1546,11 @@ export function drawStandardFighter(ctx, xOrObj, y, angleRad, accentColor = '#1D
       ctx.beginPath();
       ctx.arc(0, 0, arcR, a0, a1);
       ctx.strokeStyle = '#111111';
-      ctx.lineWidth = 8;
+      ctx.lineWidth = 5.5;
       ctx.lineCap = 'butt';
       ctx.stroke();
       ctx.strokeStyle = i < dashCharges ? '#FFE600' : '#9E9990';
-      ctx.lineWidth = 4;
+      ctx.lineWidth = 2.8;
       ctx.stroke();
     }
   }
@@ -1456,20 +1576,20 @@ export function drawStandardFighter(ctx, xOrObj, y, angleRad, accentColor = '#1D
     ctx.fillStyle = shieldPattern || 'rgba(0, 212, 255, 0.24)';
     ctx.fill();
     ctx.strokeStyle = outlineCol;
-    ctx.lineWidth = 3.5;
+    ctx.lineWidth = 2.1;
     ctx.stroke();
 
     // Inner bright cyan ring + crisp white specular arc
     ctx.beginPath();
     ctx.arc(0, 0, r + 7, 0, Math.PI * 2);
     ctx.strokeStyle = '#00D4FF';
-    ctx.lineWidth = 2.5;
+    ctx.lineWidth = 1.5;
     ctx.stroke();
 
     ctx.beginPath();
     ctx.arc(0, 0, r + 6, -2.4, -1.5);
     ctx.strokeStyle = '#FFFFFF';
-    ctx.lineWidth = 3;
+    ctx.lineWidth = 1.8;
     ctx.lineCap = 'round';
     ctx.stroke();
     ctx.restore();

@@ -1,0 +1,4 @@
+{
+  "note": "將真實短音效檔 (.ogg / .wav / .mp3) 放進 public/sfx/ 並在下方 files 欄位對應填寫檔名，遊戲就會自動優先播放真實音效並於缺檔時無縫退回 Web Audio 合成音！",
+  "files": {}
+}

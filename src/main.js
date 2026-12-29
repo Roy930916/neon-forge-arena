@@ -1,6 +1,9 @@
 // main.js — Entrypoint wiring Title Screen, Avatar Studio, Workshop, Local AI Arena, Online 1v1 Arena & Steal-Opponent-Build Loop
 
 import './style.css';
+import { GAME_CONFIG } from './config.js';
+import { hydrateIcons, iconHtml } from './icons.js';
+import { SettingsModalController } from './settings.js';
 import { TitleScreenController } from './titleScreen.js';
 import { AvatarWorkshopController } from './avatarWorkshop.js';
 import { WorkshopController } from './workshop.js';
@@ -10,8 +13,30 @@ let titleScreen = null;
 let avatarStudio = null;
 let workshop = null;
 let arena = null;
+let settingsModal = null;
+
+function applyBrandTitle() {
+  document.title = GAME_CONFIG.PAGE_TITLE;
+  const logo = document.querySelector('.title-logo');
+  if (logo) {
+    logo.textContent = GAME_CONFIG.TITLE;
+    logo.setAttribute('data-text', GAME_CONFIG.TITLE);
+  }
+  const sub = document.querySelector('.title-subtitle');
+  if (sub) sub.textContent = GAME_CONFIG.SUBTITLE;
+  const brandTitle = document.querySelector('.brand-title');
+  if (brandTitle) brandTitle.textContent = GAME_CONFIG.TITLE;
+}
 
 function init() {
+  applyBrandTitle();
+  hydrateIcons(document);
+
+  settingsModal = new SettingsModalController(() => {
+    titleScreen?.syncSoundButton();
+    workshop?.syncSoundButton();
+  });
+
   arena = new ArenaEngine(
     () => {
       workshop.setPaused(false);
@@ -33,7 +58,7 @@ function init() {
   avatarStudio = new AvatarWorkshopController((savedAvatar) => {
     workshop?.setAvatar(savedAvatar);
     titleScreen?.setPlayerAvatar(savedAvatar);
-    workshop?.showToast('🎨 角色造型已套用並儲存！');
+    workshop?.showToast('角色造型已套用並儲存！');
   });
 
   workshop = new WorkshopController(
@@ -52,10 +77,13 @@ function init() {
     },
     () => {
       avatarStudio.open();
+    },
+    () => {
+      settingsModal.open();
     }
   );
 
-  // Start paused behind the full-screen Comic Title Screen until player clicks "開始遊戲 ▶"
+  // Start paused behind the full-screen Comic Title Screen until player clicks "開始遊戲"
   workshop.setPaused(true);
 
   titleScreen = new TitleScreenController(
@@ -66,6 +94,9 @@ function init() {
     },
     () => {
       avatarStudio.open();
+    },
+    () => {
+      settingsModal.open();
     }
   );
 
@@ -77,9 +108,13 @@ function init() {
     workshop.resizePracticeCanvas();
     workshop.mode = 'online';
     workshop.el.modeOpts.forEach((b) => b.classList.toggle('active', b.dataset.mode === 'online'));
-    workshop.el.btnPlay.textContent = '連線對戰 ▶';
+    workshop.el.btnPlay.innerHTML = `連線對戰 ${iconHtml('play', 14)}`;
     workshop.openRoomModal(urlRoom.trim());
   }
+
+  document.getElementById('btn-result-telemetry')?.addEventListener('click', () => {
+    workshop?.openTelemetryModal('combat');
+  });
 
   window.__NEON_FORGE__ = { titleScreen, avatarStudio, workshop, arena };
 }
