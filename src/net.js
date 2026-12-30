@@ -122,6 +122,14 @@ export class NetClient {
     this.send({ type: 'cast', slot, tx, ty });
   }
 
+  sendMeleeHold(slot, tx, ty) {
+    this.send({ type: 'melee_hold', slot, tx, ty });
+  }
+
+  sendMeleeRelease(slot, tx, ty) {
+    this.send({ type: 'melee_release', slot, tx, ty });
+  }
+
   sendCastUlt(tx, ty) {
     this.send({ type: 'cast_ult', tx, ty });
   }

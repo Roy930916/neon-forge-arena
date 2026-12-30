@@ -32,9 +32,11 @@ import {
   exportBuildCode,
   findAppearanceForSkill,
   findDuplicateSkillSlots,
+  formatSkillKeyMetric,
   getAppearancesForType,
   getMeleeShapeDef,
   getModifierDef,
+  getSkillDescription,
   importBuildCode,
   isInsideMeleeShape,
   isSameSkill,
@@ -78,8 +80,16 @@ import {
   drawComicVortexZone,
   drawCursorCdReject,
   drawBattlefieldDecals,
+  drawDecoyCloneFx,
+  drawEmbeddedNailsFx,
+  drawOilSlickFx,
   drawPlayerComboHud,
+  drawRiotWallFx,
+  drawRollingWreckingBallFx,
+  drawShadowRootFx,
   drawSkillGhostPreview,
+  drawSuperArmorAuraFx,
+  drawTableFlipWaveFx,
   drawTimeFreezeBrackets,
   getComicPatterns,
   spawnBlastCrater,
@@ -100,9 +110,18 @@ import {
 } from './meleeSystem.js';
 import {
   detonateClockworkBot,
+  detonateShadowClone,
   stepClockworkMinion,
   stepMadDogMinion,
+  stepShadowCloneMinion,
 } from './summonSpecial.js';
+import {
+  addNailStack,
+  computeSniperLongshotMul,
+  createRiotWallEntity,
+  isInsideTableFlipCone,
+  pointToSegmentDist,
+} from './skillSpecials.js';
 import {
   applyCameraKick,
   applyMeleeMotion,
@@ -170,6 +189,7 @@ import {
   isUltimateUnlocked,
   toggleSandboxUnlockAll,
 } from './bosses.js';
+import { getSkillKeyLabel, matchesActionEvent } from './settings.js';
 import { audio } from './audio.js';
 import { net } from './net.js';
 
@@ -210,6 +230,7 @@ export class WorkshopController {
     this.highestCostHintTimer = 0;
     this.toastTimer = null;
     this.savedCustomSkills = this.loadSavedSkills();
+    this.favoriteSkillIds = this.loadFavoriteSkills();
     this.loadoutPresets = loadLoadoutPresets();
     this.battleOptions = {
       mapId: 'arena',
@@ -224,6 +245,7 @@ export class WorkshopController {
       category: 'all',
       source: 'all',
       traits: new Set(),
+      tagFilter: null,
       sort: 'default',
     };
 
@@ -291,6 +313,55 @@ export class WorkshopController {
     } catch {
       return [];
     }
+  }
+
+  loadFavoriteSkills() {
+    try {
+      const raw = JSON.parse(localStorage.getItem('scrap_brawl_fav_skills_v1') || '[]');
+      return new Set(Array.isArray(raw) ? raw.filter((x) => typeof x === 'string') : []);
+    } catch {
+      return new Set();
+    }
+  }
+
+  saveFavoriteSkills() {
+    try {
+      localStorage.setItem('scrap_brawl_fav_skills_v1', JSON.stringify([...this.favoriteSkillIds]));
+    } catch {}
+  }
+
+  toggleFavoriteSkill(skillId) {
+    if (!skillId) return;
+    if (this.favoriteSkillIds.has(skillId)) this.favoriteSkillIds.delete(skillId);
+    else this.favoriteSkillIds.add(skillId);
+    this.saveFavoriteSkills();
+    audio.playUiClick();
+    this.renderSkillLibrary();
+  }
+
+  showLibTooltip(anchorEl, title, desc) {
+    const tip = this.el.libSkillTooltip;
+    if (!tip || !anchorEl) return;
+    tip.innerHTML = `<div class="lib-tip-title">${title}</div><div class="lib-tip-body">${desc}</div>`;
+    tip.classList.remove('hidden');
+    const aRect = anchorEl.getBoundingClientRect();
+    const tRect = tip.getBoundingClientRect();
+    const pad = 12;
+    let left = aRect.left + aRect.width / 2 - tRect.width / 2;
+    left = clamp(left, pad, Math.max(pad, window.innerWidth - tRect.width - pad));
+    let top = aRect.top - tRect.height - 8;
+    if (top < pad) {
+      top = aRect.bottom + 8;
+    }
+    if (top + tRect.height > window.innerHeight - pad) {
+      top = Math.max(pad, window.innerHeight - tRect.height - pad);
+    }
+    tip.style.left = `${Math.round(left)}px`;
+    tip.style.top = `${Math.round(top)}px`;
+  }
+
+  hideLibTooltip() {
+    this.el.libSkillTooltip?.classList.add('hidden');
   }
 
   syncSoundButton() {
@@ -433,11 +504,15 @@ export class WorkshopController {
         exprTimer: 0,
       },
       dummyHome,
-      dummy: { x: dummyHome.x, y: dummyHome.y, vx: 0, vy: 0, hp: 500, maxHp: 500, radius: 28, flash: 0, hitScale: 1, idleTime: 0, markTimer: 0, markType: null },
+      dummy: { x: dummyHome.x, y: dummyHome.y, vx: 0, vy: 0, hp: 500, maxHp: 500, radius: 28, flash: 0, hitScale: 1, idleTime: 0, markTimer: 0, markType: null, rootTimer: 0, nailData: null },
       projectiles: [],
       tethers: [],
       soulBinds: [],
       grenades: [],
+      riotWalls: [],
+      decoys: [],
+      oilSlicks: [],
+      rollingBalls: [],
       hazardZones: [],
       vortexZones: [],
       timeStops: [],
@@ -594,7 +669,6 @@ export class WorkshopController {
       skillSlidersWrap: document.getElementById('skill-sliders'),
       dockFooterTop: document.getElementById('dock-footer-top'),
       ultEditorPanel: document.getElementById('ult-editor-panel'),
-      ultTypePills: document.querySelectorAll('#ult-type-pills .ult-pill'),
       ultDescText: document.getElementById('ult-desc-text'),
       ultLabels: {
         power: document.getElementById('ult-label-power'),
@@ -648,12 +722,17 @@ export class WorkshopController {
       libToolbar: document.getElementById('lib-toolbar'),
       libSearchInput: document.getElementById('lib-search-input'),
       libSearchClear: document.getElementById('lib-search-clear'),
+      libActiveTagChip: document.getElementById('lib-active-tag-chip'),
+      libFavFilterBtn: document.getElementById('lib-fav-filter-btn'),
       libCatPills: document.querySelectorAll('#lib-cat-pills .lib-pill'),
       libSourcePills: document.querySelectorAll('#lib-source-pills .lib-mini-pill'),
       libTraitPills: document.querySelectorAll('#lib-trait-pills .lib-mini-pill'),
       libSortSelect: document.getElementById('lib-sort-select'),
+      libMetaBar: document.getElementById('lib-meta-bar'),
+      libRuleNote: document.getElementById('lib-rule-note'),
       libResultCount: document.getElementById('lib-result-count'),
       libCardGrid: document.getElementById('lib-card-grid'),
+      libSkillTooltip: document.getElementById('lib-skill-tooltip'),
 
       // Rank & Unlocks Modal
       rankModal: document.getElementById('rank-modal'),
@@ -1119,23 +1198,6 @@ export class WorkshopController {
       this.renderSkillDock();
     });
 
-    this.el.ultTypePills?.forEach((pill) => {
-      pill.addEventListener('click', () => {
-        const type = pill.dataset.ult;
-        const def = ULTIMATE_CATALOG[type];
-        if (!def) return;
-        if (!isUltimateUnlocked(type)) {
-          audio.playWarning();
-          this.showToast(`${getUltimateLockReason(type)}（點右側模式選單「Boss 挑戰」解鎖！）`);
-          return;
-        }
-        audio.playUiClick();
-        this.build.ultimate = sanitizeUltimate({ type, ...def.defaults });
-        this.dummyState.player.ultEnergy = 100;
-        this.renderAll();
-      });
-    });
-
     Object.entries(this.el.ultSliders || {}).forEach(([param, input]) => {
       if (!input) return;
       input.addEventListener('input', () => {
@@ -1181,9 +1243,21 @@ export class WorkshopController {
     });
 
     // Skill Library & Quick Filter Modal Events
-    this.el.btnCloseLibModal?.addEventListener('click', () => this.el.libModal.classList.add('hidden'));
+    this.el.btnCloseLibModal?.addEventListener('click', () => {
+      this.hideLibTooltip();
+      this.el.libModal.classList.add('hidden');
+    });
     this.el.libModal?.addEventListener('click', (e) => {
-      if (e.target === this.el.libModal) this.el.libModal.classList.add('hidden');
+      if (e.target === this.el.libModal) {
+        this.hideLibTooltip();
+        this.el.libModal.classList.add('hidden');
+      }
+    });
+    this.el.libCardGrid?.addEventListener('scroll', () => this.hideLibTooltip(), { passive: true });
+    this.el.libActiveTagChip?.addEventListener('click', () => {
+      audio.playUiClick();
+      this.libState.tagFilter = null;
+      this.renderSkillLibrary();
     });
     this.el.libSlotTabs.forEach((tab) => {
       tab.addEventListener('click', () => {
@@ -1412,14 +1486,23 @@ export class WorkshopController {
       const pos = this.getDummyCanvasCoords(e);
       this.dummyMouse.x = pos.x;
       this.dummyMouse.y = pos.y;
-      const slot = e.button === 2 ? 1 : 0;
+      let slot = null;
+      if (matchesActionEvent(e, 'skill0', true)) slot = 0;
+      else if (matchesActionEvent(e, 'skill1', true)) slot = 1;
+      else if (matchesActionEvent(e, 'skill2', true)) slot = 2;
+      else if (matchesActionEvent(e, 'ult', true)) {
+        this.fireDummyUltimate();
+        return;
+      }
+      if (slot == null) return;
       if (this.build.skills[slot]?.type === 'melee') this.startDummyMeleeHold(slot);
       else this.fireDummySkill(slot);
     });
 
     window.addEventListener('mouseup', (e) => {
-      const slot = e.button === 2 ? 1 : 0;
-      this.releaseDummyMeleeHold(slot);
+      if (matchesActionEvent(e, 'skill0', true)) this.releaseDummyMeleeHold(0);
+      if (matchesActionEvent(e, 'skill1', true)) this.releaseDummyMeleeHold(1);
+      if (matchesActionEvent(e, 'skill2', true)) this.releaseDummyMeleeHold(2);
     });
 
     this.dummyCanvas.addEventListener('contextmenu', (e) => e.preventDefault());
@@ -1432,12 +1515,22 @@ export class WorkshopController {
       ) {
         if (e.code.startsWith('Arrow')) e.preventDefault();
         this.dummyKeys.add(e.code);
-      } else if (e.code === 'Space') {
+      } else if (matchesActionEvent(e, 'skill0', false)) {
+        e.preventDefault();
+        if (e.repeat) return;
+        if (this.build.skills[0]?.type === 'melee') this.startDummyMeleeHold(0);
+        else this.fireDummySkill(0);
+      } else if (matchesActionEvent(e, 'skill1', false)) {
+        e.preventDefault();
+        if (e.repeat) return;
+        if (this.build.skills[1]?.type === 'melee') this.startDummyMeleeHold(1);
+        else this.fireDummySkill(1);
+      } else if (matchesActionEvent(e, 'skill2', false)) {
         e.preventDefault();
         if (e.repeat) return;
         if (this.build.skills[2]?.type === 'melee') this.startDummyMeleeHold(2);
         else this.fireDummySkill(2);
-      } else if (e.code === 'KeyQ') {
+      } else if (matchesActionEvent(e, 'ult', false)) {
         e.preventDefault();
         this.fireDummyUltimate();
       }
@@ -1445,7 +1538,9 @@ export class WorkshopController {
 
     window.addEventListener('keyup', (e) => {
       this.dummyKeys.delete(e.code);
-      if (e.code === 'Space') this.releaseDummyMeleeHold(2);
+      if (matchesActionEvent(e, 'skill0', false)) this.releaseDummyMeleeHold(0);
+      if (matchesActionEvent(e, 'skill1', false)) this.releaseDummyMeleeHold(1);
+      if (matchesActionEvent(e, 'skill2', false)) this.releaseDummyMeleeHold(2);
     });
 
     window.addEventListener('blur', () => {
@@ -1788,18 +1883,24 @@ export class WorkshopController {
   }
 
   renderSkillLibrary() {
+    this.hideLibTooltip();
     const targetSlot = this.libState.targetSlot;
     const isUltSlot = targetSlot === 'ult';
+    const ultKeyLbl = getSkillKeyLabel('ult');
 
-    // Update top 4 equipped slot tabs (LMB / RMB / SPACE / Q 大招)
+    // Update top 4 equipped slot tabs (dynamic custom keybinds!)
     for (let i = 0; i < SKILL_SLOT_COUNT; i++) {
       const sk = this.build.skills[i];
       const ev = evaluateSkill(sk);
+      const tabKeyEl = this.el.libSlotTabs[i]?.querySelector('.ab-key');
+      if (tabKeyEl) tabKeyEl.textContent = getSkillKeyLabel(i);
       this.el.libSlotNames[i].textContent = sk.name;
       this.el.libSlotPts[i].textContent = `${ev.totalCost}/100`;
     }
     if (!this.build.ultimate) this.build.ultimate = sanitizeUltimate(DEFAULT_ULTIMATE);
     const curUltEv = evaluateUltimate(this.build.ultimate);
+    const ultTabKeyEl = document.querySelector('#lib-slot-tabs .ult-tab .ab-key');
+    if (ultTabKeyEl) ultTabKeyEl.textContent = `${ultKeyLbl} 大招`;
     if (this.el.libSlotNameUlt) this.el.libSlotNameUlt.textContent = curUltEv.def.name;
     if (this.el.libSlotPtsUlt) this.el.libSlotPtsUlt.textContent = `${curUltEv.totalCost}/100`;
     this.el.libSlotTabs.forEach((tab) => {
@@ -1808,10 +1909,28 @@ export class WorkshopController {
     });
 
     this.el.libToolbar?.classList.toggle('hidden', isUltSlot);
+    this.el.libMetaBar?.classList.toggle('is-ult-mode', isUltSlot);
+
+    if (this.el.libFavFilterBtn) {
+      this.el.libFavFilterBtn.innerHTML = `${iconHtml('star', 12)} 收藏 (${this.favoriteSkillIds.size})`;
+    }
+
+    if (this.el.libActiveTagChip) {
+      const tf = this.libState.tagFilter;
+      if (tf && !isUltSlot) {
+        this.el.libActiveTagChip.innerHTML = `篩選：${tf.label} ${iconHtml('close', 11)}`;
+        this.el.libActiveTagChip.classList.remove('hidden');
+      } else {
+        this.el.libActiveTagChip.classList.add('hidden');
+      }
+    }
 
     if (isUltSlot) {
       const allUlts = Object.values(ULTIMATE_CATALOG);
-      this.el.libResultCount.textContent = `共 ${allUlts.length} 款 Q 大招必殺技（點擊裝備或微調 100 點配點）`;
+      this.el.libResultCount.innerHTML = `${iconHtml('ult', 13)} 正在挑選 ${ultKeyLbl} 必殺技 · 共 ${allUlts.length} 款專屬大招`;
+      if (this.el.libRuleNote) {
+        this.el.libRuleNote.innerHTML = `${iconHtml('info', 12)} 必殺技專用槽位，不佔用 3 格普通技能`;
+      }
       this.el.libCardGrid.innerHTML = '';
 
       allUlts.forEach((def) => {
@@ -1827,13 +1946,13 @@ export class WorkshopController {
           <div class="lib-card-stripe" style="background:${unlocked ? def.color : '#666'}"></div>
           <div class="lib-card-head">
             <div class="lib-card-title">
-              <span>${unlocked ? iconHtml(def.icon, 16) : iconHtml('lock', 14)}</span>
+              <span>${unlocked ? iconHtml(def.icon, 15) : iconHtml('lock', 13)}</span>
               <strong>${def.name}</strong>
             </div>
             <span class="lib-pts-badge">${ev.totalCost}/100</span>
           </div>
           <div class="lib-card-badges">
-            <span class="lib-tag ult-info">Q 必殺技</span>
+            <span class="lib-tag ult-info">${ultKeyLbl} 必殺技</span>
             ${isCurrent ? `<span class="lib-tag equipped-here">${iconHtml('check', 11)} 目前裝備</span>` : ''}
           </div>
           <div class="lib-ult-desc">${def.desc}</div>
@@ -1858,7 +1977,7 @@ export class WorkshopController {
           curBtn.type = 'button';
           curBtn.className = 'lib-btn';
           curBtn.disabled = true;
-          curBtn.innerHTML = `${iconHtml('check', 12)} 已在 Q 大招`;
+          curBtn.innerHTML = `${iconHtml('check', 12)} 已在 ${ultKeyLbl} 大招`;
           actionsEl.appendChild(curBtn);
 
           const tuneBtn = document.createElement('button');
@@ -1876,13 +1995,13 @@ export class WorkshopController {
           const equipBtn = document.createElement('button');
           equipBtn.type = 'button';
           equipBtn.className = 'lib-btn primary';
-          equipBtn.textContent = '裝備此大招';
+          equipBtn.textContent = `裝進 ${ultKeyLbl} 大招`;
           equipBtn.addEventListener('click', () => {
             audio.playUiClick();
             this.build.ultimate = sanitizeUltimate({ type: def.id, ...def.defaults });
             this.renderAll();
             this.renderSkillLibrary();
-            this.showToast(`已裝備 Q 大招「${def.name}」！`);
+            this.showToast(`已將「${def.name}」裝進 ${ultKeyLbl} 大招！`);
           });
           actionsEl.appendChild(equipBtn);
 
@@ -1905,7 +2024,13 @@ export class WorkshopController {
       return;
     }
 
+    const targetKeyLbl = getSkillKeyLabel(targetSlot);
+    if (this.el.libRuleNote) {
+      this.el.libRuleNote.innerHTML = `${iconHtml('info', 12)} 嚴禁重複攜帶：已裝備於其他槽位之技能可直接互換`;
+    }
+
     const q = normalizeSkillName(this.libState.query);
+    const tf = this.libState.tagFilter;
     let entries = this.getAllLibrarySkills().map((sk, idx) => {
       const ev = evaluateSkill(sk);
       const tags = describeSkillTags(sk);
@@ -1915,10 +2040,19 @@ export class WorkshopController {
 
     entries = entries.filter(({ sk, ev, tags, cat }) => {
       if (this.libState.category !== 'all' && sk.type !== this.libState.category) return false;
-      if (this.libState.source !== 'all' && sk.source !== this.libState.source) return false;
+      if (this.libState.source === 'favorites') {
+        if (!this.favoriteSkillIds.has(sk.skillId)) return false;
+      } else if (this.libState.source !== 'all' && sk.source !== this.libState.source) {
+        return false;
+      }
       if (this.libState.traits.has('instant') && ev.hasWindup) return false;
       if (this.libState.traits.has('windup') && !(ev.hasWindup && sk.damage >= 38)) return false;
       if (this.libState.traits.has('shortCd') && sk.cooldown > 1.25) return false;
+      if (tf) {
+        if (tf.kind === 'anime' && sk.animeTag !== tf.value) return false;
+        if (tf.kind === 'trait' && tf.value === 'instant' && ev.hasWindup) return false;
+        if (tf.kind === 'trait' && tf.value === 'windup' && !ev.hasWindup) return false;
+      }
       if (q) {
         const hay = normalizeSkillName(`${sk.name} ${sk.animeTag || ''} ${cat.categoryTag} ${cat.label} ${tags.join(' ')}`);
         if (!hay.includes(q)) return false;
@@ -1934,11 +2068,15 @@ export class WorkshopController {
       entries.sort((a, b) => a.sk.cooldown - b.sk.cooldown);
     }
 
-    this.el.libResultCount.textContent = `顯示 ${entries.length} 招技能（目標槽位：${SLOT_LABELS[targetSlot]}）`;
+    this.el.libResultCount.textContent = `顯示 ${entries.length} 招技能（目標槽位：${targetKeyLbl}）`;
     this.el.libCardGrid.innerHTML = '';
 
     if (!entries.length) {
-      this.el.libCardGrid.innerHTML = `<div class="lib-empty">找不到符合條件的技能，試著清除搜尋或切換篩選標籤！</div>`;
+      this.el.libCardGrid.innerHTML = `<div class="lib-empty">${
+        this.libState.source === 'favorites'
+          ? '尚未收藏任何技能！點擊技能卡片右上角的星星即可加入常用收藏。'
+          : '找不到符合條件的技能，試著清除搜尋或切換篩選標籤！'
+      }</div>`;
       return;
     }
 
@@ -1946,35 +2084,48 @@ export class WorkshopController {
       const equippedSlot = this.findEquippedSlot(sk);
       const isCurrent = equippedSlot === targetSlot;
       const isOther = equippedSlot !== -1 && equippedSlot !== targetSlot;
+      const eqKeyLbl = equippedSlot >= 0 ? getSkillKeyLabel(equippedSlot) : '';
       const unlocked = isSkillUnlocked(sk);
       const lockReason = unlocked ? '' : getSkillLockReason(sk);
+      const isFav = this.favoriteSkillIds.has(sk.skillId);
+      const metric = formatSkillKeyMetric(sk, ev);
+      const skillDesc = getSkillDescription(sk);
 
       const card = document.createElement('div');
       card.className = `lib-card${isCurrent ? ' is-current' : ''}${isOther ? ' is-other-slot' : ''}${!unlocked ? ' locked-skill' : ''}`;
       card.dataset.skillId = sk.skillId;
 
       const windupBadge = ev.hasWindup
-        ? `<span class="lib-tag warn">${iconHtml('warn', 11)} 前搖 ${ev.windupSec.toFixed(2)}s</span>`
-        : `<span class="lib-tag instant">${iconHtml('bolt', 11)} 瞬發</span>`;
+        ? `<button type="button" class="lib-tag warn clickable-tag" data-tag-kind="trait" data-tag-val="windup" data-tag-label="前搖" title="點擊篩選全部有前搖技能">${iconHtml('warn', 11)} 前搖 ${ev.windupSec.toFixed(2)}s</button>`
+        : `<button type="button" class="lib-tag instant clickable-tag" data-tag-kind="trait" data-tag-val="instant" data-tag-label="瞬發" title="點擊篩選全部瞬發技能">${iconHtml('bolt', 11)} 瞬發</button>`;
       const srcBadge = sk.source === 'custom'
         ? `<span class="lib-tag source-custom">我的自訂</span>`
         : sk.source === 'anime'
-        ? `<span class="lib-tag source-anime">${iconHtml('fire', 11)} ${sk.animeTag || '動漫致敬'}</span>`
+        ? `<button type="button" class="lib-tag source-anime clickable-tag" data-tag-kind="anime" data-tag-val="${sk.animeTag || '動漫致敬'}" data-tag-label="${sk.animeTag || '動漫致敬'}" title="點擊篩選所有「${sk.animeTag || '動漫致敬'}」主題技能">${iconHtml('fire', 11)} ${sk.animeTag || '動漫致敬'}</button>`
         : `<span class="lib-tag">經典內建</span>`;
       const eqBadge = isCurrent
         ? `<span class="lib-tag equipped-here">${iconHtml('check', 11)} 目前裝備</span>`
         : isOther
-        ? `<span class="lib-tag equipped-other">已裝備於 ${SLOT_LABELS[equippedSlot]}</span>`
+        ? `<span class="lib-tag equipped-other">已裝備於 ${eqKeyLbl}</span>`
         : '';
+
+      const metricHtml = metric.label === '純位移'
+        ? `<span class="lib-metric-utility"><strong>純位移 · ${metric.value}</strong></span>`
+        : metric.label === '機能'
+        ? `<span class="lib-metric-utility"><strong>${metric.value}</strong></span>`
+        : `<span>${metric.label} <strong>${metric.value}</strong></span>`;
 
       card.innerHTML = `
         <div class="lib-card-stripe" style="background:${unlocked ? sk.color : '#555'}"></div>
         <div class="lib-card-head">
-          <div class="lib-card-title">
-            <span>${unlocked ? skillIconHtml(sk, 16) : iconHtml('lock', 14)}</span>
+          <div class="lib-card-title" tabindex="0">
+            <span>${unlocked ? skillIconHtml(sk, 15) : iconHtml('lock', 13)}</span>
             <strong>${sk.name}</strong>
           </div>
-          <span class="lib-pts-badge">${ev.totalCost}/100</span>
+          <div class="lib-card-head-right">
+            <button type="button" class="lib-fav-btn${isFav ? ' active' : ''}" title="${isFav ? '取消常用收藏' : '加入常用收藏'}" aria-label="收藏 ${sk.name}">${iconHtml(isFav ? 'star' : 'starOutline', 14)}</button>
+            <span class="lib-pts-badge">${ev.totalCost}/100</span>
+          </div>
         </div>
         <div class="lib-card-badges">
           <span class="lib-tag">${cat.categoryTag}</span>
@@ -1983,13 +2134,49 @@ export class WorkshopController {
           ${eqBadge}
         </div>
         <div class="lib-card-stats">
-          <span>DPS <strong>${ev.theoreticalDps}</strong></span>
+          ${metricHtml}
           <span>CD <strong>${sk.cooldown.toFixed(2)}s</strong></span>
-          <span>${tags[0] || cat.categoryTag}</span>
+          <span class="lib-card-trait-hint">${tags[0] || cat.categoryTag}</span>
         </div>
         ${!unlocked ? `<div class="lib-lock-banner">${iconHtml('lock', 12)} ${lockReason}</div>` : ''}
         <div class="lib-card-actions"></div>
       `;
+
+      // Favorite star toggle (never equips card)
+      const favBtn = card.querySelector('.lib-fav-btn');
+      favBtn?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this.toggleFavoriteSkill(sk.skillId);
+      });
+
+      // Clickable theme / trait tags -> instant filter!
+      card.querySelectorAll('.clickable-tag').forEach((tagBtn) => {
+        tagBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          audio.playUiClick();
+          const kind = tagBtn.dataset.tagKind;
+          const value = tagBtn.dataset.tagVal;
+          const label = tagBtn.dataset.tagLabel || value;
+          const cur = this.libState.tagFilter;
+          if (cur && cur.kind === kind && cur.value === value) {
+            this.libState.tagFilter = null;
+          } else {
+            this.libState.tagFilter = { kind, value, label };
+          }
+          this.renderSkillLibrary();
+        });
+      });
+
+      // Plain-language comic tooltip on title & trait hint hover
+      const titleEl = card.querySelector('.lib-card-title');
+      const traitEl = card.querySelector('.lib-card-trait-hint');
+      [titleEl, traitEl].forEach((anchor) => {
+        if (!anchor) return;
+        anchor.addEventListener('mouseenter', () => this.showLibTooltip(anchor, sk.name, skillDesc));
+        anchor.addEventListener('mouseleave', () => this.hideLibTooltip());
+        anchor.addEventListener('focus', () => this.showLibTooltip(anchor, sk.name, skillDesc));
+        anchor.addEventListener('blur', () => this.hideLibTooltip());
+      });
 
       const actionsEl = card.querySelector('.lib-card-actions');
 
@@ -2000,6 +2187,7 @@ export class WorkshopController {
         challengeBtn.innerHTML = `${iconHtml('boss', 13)} 前往 Boss 試煉解鎖`;
         challengeBtn.addEventListener('click', () => {
           audio.playUiClick();
+          this.hideLibTooltip();
           this.el.libModal.classList.add('hidden');
           this.openBossDojo();
         });
@@ -2009,7 +2197,7 @@ export class WorkshopController {
         curBtn.type = 'button';
         curBtn.className = 'lib-btn';
         curBtn.disabled = true;
-        curBtn.innerHTML = `${iconHtml('check', 12)} 已在 ${SLOT_LABELS[targetSlot]}`;
+        curBtn.innerHTML = `${iconHtml('check', 12)} 已在 ${targetKeyLbl}`;
         actionsEl.appendChild(curBtn);
 
         const tuneBtn = document.createElement('button');
@@ -2018,6 +2206,7 @@ export class WorkshopController {
         tuneBtn.innerHTML = `${iconHtml('wrench', 12)} 微調參數`;
         tuneBtn.addEventListener('click', () => {
           audio.playUiClick();
+          this.hideLibTooltip();
           this.editingUltimate = false;
           this.activeSlot = targetSlot;
           this.renderSkillDock();
@@ -2029,14 +2218,14 @@ export class WorkshopController {
         lockBtn.type = 'button';
         lockBtn.className = 'lib-btn';
         lockBtn.disabled = true;
-        lockBtn.title = `此技能已裝備於 ${SLOT_LABELS[equippedSlot]}，禁止重複攜帶`;
-        lockBtn.textContent = `已於 ${SLOT_LABELS[equippedSlot]}`;
+        lockBtn.title = `此技能已裝備於 ${eqKeyLbl}，禁止重複攜帶`;
+        lockBtn.textContent = `已於 ${eqKeyLbl}`;
         actionsEl.appendChild(lockBtn);
 
         const swapBtn = document.createElement('button');
         swapBtn.type = 'button';
         swapBtn.className = 'lib-btn swap';
-        swapBtn.textContent = `⇄ 與 ${SLOT_LABELS[equippedSlot]} 互換`;
+        swapBtn.textContent = `⇄ 與 ${eqKeyLbl} 互換`;
         swapBtn.addEventListener('click', () => {
           this.swapSkillSlots(targetSlot, equippedSlot);
         });
@@ -2045,7 +2234,7 @@ export class WorkshopController {
         const equipBtn = document.createElement('button');
         equipBtn.type = 'button';
         equipBtn.className = 'lib-btn primary';
-        equipBtn.textContent = '裝備到此格';
+        equipBtn.textContent = `裝進 ${targetKeyLbl}`;
         equipBtn.addEventListener('click', () => {
           this.equipSkillToSlot(targetSlot, sk);
         });
@@ -2056,6 +2245,7 @@ export class WorkshopController {
         tuneBtn.className = 'lib-btn tune';
         tuneBtn.innerHTML = `${iconHtml('wrench', 12)} 微調參數`;
         tuneBtn.addEventListener('click', () => {
+          this.hideLibTooltip();
           this.editingUltimate = false;
           this.equipSkillToSlot(targetSlot, sk, { closeLib: true });
         });
@@ -2331,16 +2521,18 @@ export class WorkshopController {
       const card = document.createElement('button');
       card.type = 'button';
       card.className = 'starter-card' + (isActive ? ' active' : '');
+      const lv = lo.level || (lo.stars.includes('3') ? 3 : lo.stars.includes('2') ? 2 : 1);
       const chipsHtml = lo.skillIds
         .map((id, idx) => {
           const bp = SKILL_BLUEPRINTS.find((b) => b.skillId === id);
-          return `<span class="starter-skill-chip">${SLOT_LABELS[idx]} ${skillIconHtml(bp, 12)} ${bp?.name || id}</span>`;
+          const keyLbl = getSkillKeyLabel(idx);
+          return `<span class="loadout-skill-chip"><span class="chip-keycap">${keyLbl}</span>${skillIconHtml(bp, 14)}<span class="chip-name">${bp?.name || id}</span></span>`;
         })
         .join('');
       card.innerHTML = `
         <div class="starter-card-head">
           <strong>${lo.name}</strong>
-          <span class="starter-stars">${lo.stars}</span>
+          <span class="starter-stars lv${lv}">${lo.stars}</span>
         </div>
         <div class="starter-card-desc">${lo.desc}</div>
         <div class="starter-card-chips">${chipsHtml}</div>
@@ -2542,6 +2734,11 @@ export class WorkshopController {
     for (let i = 0; i < SKILL_SLOT_COUNT; i++) {
       const ev = evaluateSkill(this.build.skills[i]);
       const cat = SKILL_CATEGORIES[ev.skill.type];
+      const keyLbl = getSkillKeyLabel(i);
+      const slotKeyEl = this.el.slotCards[i]?.querySelector('.ab-key');
+      if (slotKeyEl) slotKeyEl.textContent = keyLbl;
+      const stageKeyEl = document.querySelector(`#stage-ab-${i} .stage-ab-key`);
+      if (stageKeyEl) stageKeyEl.textContent = keyLbl;
       this.el.slotCats[i].textContent = cat.categoryTag;
       this.el.slotIcons[i].innerHTML = skillIconHtml(ev.skill, 15);
       this.el.slotNames[i].textContent = ev.skill.name;
@@ -2553,13 +2750,18 @@ export class WorkshopController {
 
     if (!this.build.ultimate) this.build.ultimate = sanitizeUltimate(DEFAULT_ULTIMATE);
     const ultEv = evaluateUltimate(this.build.ultimate);
+    const ultKeyLbl = getSkillKeyLabel('ult');
     if (this.el.slotUltCard) {
+      const ultKeyEl = this.el.slotUltCard.querySelector('.ab-key.ult-key');
+      if (ultKeyEl) ultKeyEl.textContent = `${ultKeyLbl} 大招`;
       this.el.slotUltCard.classList.toggle('active', Boolean(this.editingUltimate));
       this.el.slotUltCost.textContent = `${ultEv.totalCost}/100`;
       this.el.slotUltCost.classList.toggle('over', !ultEv.valid);
       this.el.slotUltIcon.innerHTML = iconHtml(ultEv.def.icon, 14);
       this.el.slotUltName.textContent = ultEv.def.name;
     }
+    const stageUltKeyEl = document.querySelector('#stage-ab-ult .stage-ab-key');
+    if (stageUltKeyEl) stageUltKeyEl.textContent = ultKeyLbl;
     if (this.el.stageAbNameUlt) {
       this.el.stageAbNameUlt.textContent = ultEv.def.name;
     }
@@ -2577,7 +2779,7 @@ export class WorkshopController {
     this.el.budgetCard?.classList.toggle('hidden', isStarter);
     this.el.skillModStrip?.classList.toggle('hidden', isUlt || isStarter);
     this.el.skillSlidersWrap?.classList.toggle('hidden', isUlt || isStarter);
-    this.el.dockFooterTop?.classList.toggle('hidden', isUlt);
+    this.el.dockFooterTop?.classList.toggle('hidden', isUlt || isStarter);
     this.el.ultEditorPanel?.classList.toggle('hidden', !isUlt);
     if (isUlt) {
       this.el.skillSpecialBar?.classList.add('hidden');
@@ -2637,17 +2839,48 @@ export class WorkshopController {
     }
 
     // Render 1-line Special Modifier pills for active category
+    const costModEl = document.getElementById('cost-modifier');
+    const activeModCost = ev.breakdown.modifier || 0;
+    if (costModEl) {
+      if (activeModCost > 0) {
+        costModEl.textContent = `+${activeModCost}`;
+        costModEl.classList.remove('hidden');
+      } else {
+        costModEl.textContent = '';
+        costModEl.classList.add('hidden');
+      }
+    }
     if (this.el.skillModPills) {
       const mods = SKILL_MODIFIERS[skill.type] || [];
       this.el.skillModPills.innerHTML = '';
       mods.forEach((m) => {
+        const isActiveMod = (skill.modifier || 'none') === m.id;
+        const isNone = m.id === 'none' || m.cost <= 0;
+        let isLocked = false;
+        if (!isActiveMod && this.hardLock && m.cost > 0) {
+          const probe = { ...skill, modifier: m.id };
+          if (!evaluateSkill(probe).valid) {
+            probe.damage = clampParamToBudget(probe, 'damage', SKILL_LIMITS.damage.min);
+            if (!evaluateSkill(probe).valid) {
+              probe.cooldown = clampParamToBudget(probe, 'cooldown', SKILL_LIMITS.cooldown.max);
+            }
+            if (!evaluateSkill(probe).valid) isLocked = true;
+          }
+        }
         const btn = document.createElement('button');
         btn.type = 'button';
-        btn.className = 'mod-pill' + ((skill.modifier || 'none') === m.id ? ' active' : '');
-        btn.title = `${m.label} (+${m.cost} pts)：${m.desc}`;
+        btn.className =
+          'mod-pill' +
+          (isNone ? ' mod-none' : ' mod-paid') +
+          (isActiveMod ? ' active' : '') +
+          (isLocked ? ' mod-locked' : '');
+        btn.title = isLocked
+          ? `${m.label} (+${m.cost} pts) 目前超出 100 點預算上限，請先調降其他屬性`
+          : `${m.label}${m.cost > 0 ? ` (+${m.cost} pts)` : ''}：${m.desc}`;
         const shortLabel = m.short || m.label;
         btn.textContent = m.cost > 0 ? `${shortLabel}+${m.cost}` : shortLabel;
         btn.addEventListener('click', () => {
+          btn.blur();
           if (skill.modifier === m.id) return;
           const prevMod = skill.modifier || 'none';
           skill.modifier = m.id;
@@ -2735,7 +2968,7 @@ export class WorkshopController {
     this.el.labels.size.textContent = isDash ? '斬擊寬度' : isShield ? '護盾量 / 半徑' : isAoe ? '爆圈範圍' : isSummon ? '小怪血量' : isMelee ? '刀弧範圍' : isTether ? '鉤頭 / 拉力' : '彈體大小';
     this.el.labels.speedRange.textContent = isDash ? '位移長短' : isShield ? '持續時間' : isAoe ? '投擲距離' : isSummon ? '存活 / 移速' : isMelee ? '擊飛 / 刀波' : isTether ? '鎖鏈射程' : '彈速 / 射程';
     this.el.labels.cooldown.textContent = isDash || isMelee ? '充能冷卻' : '冷卻時間';
-    this.el.labels.count.textContent = isAoe ? '投擲顆數' : '發射數量';
+    this.el.labels.count.textContent = skill.fxStyle === 'wrecking_ball' ? '鐵球顆數' : isAoe ? '投擲顆數' : skill.fxStyle === 'ora_fists' ? '連拳數量' : '發射數量';
 
     this.el.sliders.damage.value = String(skill.damage);
     this.el.sliders.size.value = String(skill.size);
@@ -2773,7 +3006,11 @@ export class WorkshopController {
       ? `距${ev.physics.tetherRange}px · 速${ev.physics.tetherSpeed}`
       : `速${ev.physics.projSpeed} · 距${ev.physics.projRange}`;
     this.el.vals.cooldown.textContent = `${skill.cooldown.toFixed(2)}s`;
-    this.el.vals.count.textContent = isAoe ? `${skill.count} 顆` : `${skill.count} 發`;
+    this.el.vals.count.textContent = isAoe
+      ? `${skill.count} 顆`
+      : skill.fxStyle === 'ora_fists'
+      ? `${skill.count * 2} 拳`
+      : `${skill.count} 發`;
 
     this.el.costs.damage.textContent = `耗點 +${ev.breakdown.damage} pts`;
     this.el.costs.size.textContent = `耗點 +${ev.breakdown.size} pts`;
@@ -2837,17 +3074,9 @@ export class WorkshopController {
       this.el.budgetWarning.textContent = this.lockFlashMsg;
     } else {
       this.el.budgetWarning.classList.add('tip');
-      this.el.budgetWarning.textContent = `按 Q 鍵施放！自然 +${ph.energyPerSec}%/秒 · 擊殺敵人 +${ph.energyOnKill}%`;
+      this.el.budgetWarning.textContent = `按 ${getSkillKeyLabel('ult')} 鍵施放！自然 +${ph.energyPerSec}%/秒 · 擊殺敵人 +${ph.energyOnKill}%`;
     }
 
-    this.el.ultTypePills?.forEach((p) => {
-      const ut = p.dataset.ult;
-      const unlocked = isUltimateUnlocked(ut);
-      p.classList.toggle('active', ut === u.type);
-      p.classList.toggle('locked', !unlocked);
-      const def = ULTIMATE_CATALOG[ut];
-      if (def) p.innerHTML = unlocked ? `${iconHtml(def.icon, 12)} ${def.name}` : `${iconHtml('lock', 12)} ${def.name}`;
-    });
     if (this.el.ultDescText) this.el.ultDescText.innerHTML = `${iconHtml(ev.def.icon, 14)} ${ev.def.name}：${ev.def.desc}`;
 
     this.el.ultLabels.power.textContent = ev.def.labels.power;
@@ -3144,6 +3373,98 @@ export class WorkshopController {
     }
 
     if (s.type === 'aoe') {
+      // Bespoke AoE 1: 認真掀桌衝擊 -> Forward 110° seismic concrete wave clearing enemy projectiles & grenades!
+      if (s.fxStyle === 'table_flip') {
+        audio.playTableFlip();
+        applyWeaponRecoil(p, baseAngle, 1.4);
+        applyCameraKick(st, baseAngle, 5.5);
+        const waveRange = Math.max(155, Math.round(ev.physics.aoeRadius * 2.15));
+        st.slashes.push({ kind: 'table_flip_wave', x: p.x, y: p.y, angle: baseAngle, radius: waveRange, color: s.color, chroma: s.chroma, life: 0.42, maxLife: 0.42 });
+        st.scorchMarks.push({ x: p.x + Math.cos(baseAngle) * (waveRange * 0.52), y: p.y + Math.sin(baseAngle) * (waveRange * 0.52), r: ev.physics.aoeRadius * 0.9, seed: 1.5, fxStyle: 'table_flip', life: 3.0, maxLife: 3.0 });
+        st.floatTexts.push({ x: p.x + Math.cos(baseAngle) * 44, y: p.y - 38, text: '認真掀桌!!', bg: '#FF6B00', size: 16, isComicPop: true, tilt: -0.1, life: 0.72, maxLife: 0.72 });
+        // Clear enemy projectiles inside the flipped seismic fan!
+        let cleared = 0;
+        for (let pi = st.projectiles.length - 1; pi >= 0; pi--) {
+          const pr = st.projectiles[pi];
+          if (pr.fromDummy && isInsideTableFlipCone(p.x, p.y, baseAngle, waveRange, pr.x, pr.y, pr.radius + 10)) {
+            this.spawnDummyShards(pr.x, pr.y, '#FFE600', 5);
+            st.projectiles.splice(pi, 1);
+            cleared++;
+          }
+        }
+        if (cleared > 0) {
+          st.floatTexts.push({ x: p.x, y: p.y - 54, text: `掀翻彈幕 ×${cleared}!`, bg: COMIC_PALETTE.yellow, size: 13, isComicPop: true, tilt: -0.06, life: 0.6, maxLife: 0.6 });
+        }
+        if (isInsideTableFlipCone(p.x, p.y, baseAngle, waveRange, st.dummy.x, st.dummy.y, st.dummy.radius)) {
+          const hitA = Math.atan2(st.dummy.y - p.y, st.dummy.x - p.x);
+          this.damageDummy(s.damage, ev.physics.knockback * 1.35, hitA, s.color, 'aoe', s);
+          this.spawnDummyShards(st.dummy.x, st.dummy.y, '#FF6B00', 12);
+        }
+        const fxX = clamp(p.x + Math.cos(baseAngle) * (waveRange * 0.56), 44, this.stageW - 44);
+        const fxY = clamp(p.y + Math.sin(baseAngle) * (waveRange * 0.56), 44, this.stageH - 44);
+        if (s.modifier === 'cluster') {
+          for (let c = 0; c < 3; c++) {
+            const ca = baseAngle + (c - 1) * 0.45;
+            st.grenades.push({
+              sx: fxX, sy: fxY,
+              tx: clamp(fxX + Math.cos(ca) * 78, 36, this.stageW - 36),
+              ty: clamp(fxY + Math.sin(ca) * 78, 36, this.stageH - 36),
+              radius: Math.max(38, Math.round(ev.physics.aoeRadius * 0.58)),
+              damage: Math.max(12, Math.round(s.damage * 0.36)),
+              knockback: 65, timer: 0.46, duration: 0.46,
+              color: COMIC_PALETTE.yellow, chroma: s.chroma,
+              visualModel: 'grenade', customPolygon: null, modifier: 'none',
+              fxStyle: '', isClusterChild: true, skillRef: s,
+            });
+          }
+        } else if (s.modifier === 'burnZone') {
+          st.hazardZones.push({
+            x: fxX, y: fxY, radius: Math.max(58, ev.physics.aoeRadius * 0.96),
+            dps: Math.max(14, Math.round(s.damage * 0.34)), fxStyle: 'table_flip',
+            tickAccum: 0, life: 3.2, maxLife: 3.2,
+          });
+        } else if (s.modifier === 'vortex') {
+          audio.playVortex();
+          st.vortexZones.push({ x: fxX, y: fxY, radius: Math.max(92, ev.physics.aoeRadius * 1.15), life: 2.4, maxLife: 2.4 });
+        }
+        return;
+      }
+
+      // Bespoke AoE 2: 震地大鐵球 -> Launches exact s.count spiked rolling wrecking balls (supports ALL AoE modifiers!)
+      if (s.fxStyle === 'wrecking_ball') {
+        audio.playGrenadeThrow();
+        applyWeaponRecoil(p, baseAngle, 1.1);
+        const ballCount = Math.max(1, s.count || 1);
+        const spread = ballCount > 1 ? Math.min(0.85, 0.22 * (ballCount - 1)) : 0;
+        const rollDist = Math.max(210, Math.round(ev.physics.aoeRange * 0.72));
+        const rollSpd = 390;
+        const ballR = Math.max(18, Math.min(28, Math.round(ev.physics.aoeRadius * 0.34)));
+        for (let bIdx = 0; bIdx < ballCount; bIdx++) {
+          const offA = ballCount === 1 ? 0 : -spread / 2 + (spread * bIdx) / (ballCount - 1);
+          const ba = baseAngle + offA;
+          st.rollingBalls.push({
+            x: p.x + Math.cos(ba) * (24 + ballR * 0.5),
+            y: p.y + Math.sin(ba) * (24 + ballR * 0.5),
+            vx: Math.cos(ba) * rollSpd,
+            vy: Math.sin(ba) * rollSpd,
+            angle: ba,
+            radius: ballR,
+            blastRadius: Math.max(54, Math.round(ev.physics.aoeRadius * 0.85)),
+            damage: s.damage,
+            knockback: Math.round(ev.physics.knockback * 1.15),
+            color: s.color,
+            chroma: s.chroma,
+            modifier: s.modifier || 'none',
+            isClusterChild: false,
+            skillRef: s,
+            hitDummyCd: 0,
+            life: rollDist / rollSpd,
+            maxLife: rollDist / rollSpd,
+          });
+        }
+        return;
+      }
+
       audio.playGrenadeThrow();
       p.squashX = 1.2;
       p.squashY = 0.84;
@@ -3252,6 +3573,22 @@ export class WorkshopController {
         }
         return;
       }
+      if (s.fxStyle === 'ora_fists') {
+        const totalFists = Math.max(2, s.count * 2);
+        const perDmg = Math.max(4, Math.round((s.damage * s.count) / totalFists));
+        if (!st.oraBarrages) st.oraBarrages = [];
+        st.oraBarrages.push({
+          ev,
+          skill: s,
+          total: totalFists,
+          fired: 0,
+          timer: 0,
+          interval: 0.036,
+          perDmg,
+        });
+        st.floatTexts.push({ x: p.x + Math.cos(angle) * 26, y: p.y - 36, text: 'ORA ORA ORA!!', bg: COMIC_PALETTE.purple, size: 15, isComicPop: true, tilt: -0.09, life: 0.52, maxLife: 0.52 });
+        return;
+      }
       audio.playProjectile(s.damage / 90);
       applyWeaponRecoil(p, angle, s.count >= 3 ? 0.65 : clamp(s.damage / 42, 0.7, 1.85));
       if (s.damage >= 44) applyCameraKick(st, angle + Math.PI, 4.0);
@@ -3267,13 +3604,12 @@ export class WorkshopController {
         maxLife: 0.055,
       });
       const spreadTotal = s.count > 1 ? Math.min(0.65, 0.13 * (s.count - 1)) : 0;
-      if (s.fxStyle === 'ora_fists') {
-        st.floatTexts.push({ x: p.x + Math.cos(angle) * 26, y: p.y - 34, text: 'ORA!!', bg: COMIC_PALETTE.purple, size: 14, isComicPop: true, tilt: -0.1, life: 0.45, maxLife: 0.45 });
-      }
       for (let i = 0; i < s.count; i++) {
         const offset = s.count === 1 ? 0 : -spreadTotal / 2 + (spreadTotal * i) / (s.count - 1);
         const a = angle + offset;
         st.projectiles.push({
+          sx: p.x,
+          sy: p.y,
           x: p.x + Math.cos(a) * 26,
           y: p.y + Math.sin(a) * 26,
           vx: Math.cos(a) * ev.physics.projSpeed,
@@ -3405,7 +3741,18 @@ export class WorkshopController {
             st.driftSpeedlineColor = dashCol;
           }
           if (fx === 'street_drift' && segStep >= 4) {
-            st.floatTexts.push({ x: ex, y: ey - 38, text: 'DRIFT ×4!', bg: COMIC_PALETTE.yellow, size: 15, isComicPop: true, tilt: -0.1, life: 0.72, maxLife: 0.72 });
+            st.floatTexts.push({ x: ex, y: ey - 38, text: 'DRIFT ×4! 油漬', bg: COMIC_PALETTE.yellow, size: 15, isComicPop: true, tilt: -0.1, life: 0.72, maxLife: 0.72 });
+            st.slashes.push({ kind: 'shield_wave', x: ex, y: ey, r: 95, color: COMIC_PALETTE.yellow, chroma: s.chroma, life: 0.34, maxLife: 0.34 });
+            st.oilSlicks.push({ x: ex, y: ey, radius: 58, life: 3.2, maxLife: 3.2 });
+            if (Math.hypot(st.dummy.x - ex, st.dummy.y - ey) <= 95 + st.dummy.radius) {
+              const kbA = Math.atan2(st.dummy.y - ey, st.dummy.x - ex);
+              st.dummy.vx += Math.cos(kbA) * 220;
+              st.dummy.vy += Math.sin(kbA) * 220;
+            }
+          }
+          if (fx === 'skate_slide') {
+            st.decoys.push({ x: sx, y: sy, angle, radius: 22, life: 1.4, maxLife: 1.4 });
+            st.floatTexts.push({ x: sx, y: sy - 32, text: 'DECOY!', bg: COMIC_PALETTE.cyan, size: 12, isComicPop: true, tilt: -0.06, life: 0.52, maxLife: 0.52 });
           }
           st.slashes.push({
             kind: 'dash',
@@ -3459,19 +3806,40 @@ export class WorkshopController {
     } else if (s.type === 'shield') {
       audio.playShieldUp();
       triggerShieldPop(p);
-      p.shieldHp = ev.physics.shieldAmount;
-      p.shieldTimer = ev.physics.shieldDuration;
-      p.shieldModifier = s.modifier || 'none';
-      p.shieldFxStyle = s.fxStyle || '';
-      p.shieldChroma = s.chroma || null;
+      // Bespoke Shield 1: 硬派防爆牆 -> Deploys a 3.5s physical destructible Riot Barricade Wall in front!
+      if (s.fxStyle === 'riot_wall') {
+        audio.playWallDeploy();
+        if (st.riotWalls.length >= 2) st.riotWalls.shift();
+        st.riotWalls.push(createRiotWallEntity(Date.now(), 'player', p.x, p.y, angle, ev.physics.shieldAmount, ev.physics.shieldDuration, s.color, s.chroma));
+        p.shieldHp = Math.round(ev.physics.shieldAmount * 0.4);
+        p.shieldTimer = ev.physics.shieldDuration * 0.7;
+        p.shieldModifier = s.modifier || 'none';
+        p.shieldFxStyle = 'riot_wall';
+        p.shieldChroma = s.chroma || null;
+        st.floatTexts.push({ x: p.x + Math.cos(angle) * 48, y: p.y + Math.sin(angle) * 48 - 28, text: '防爆牆架設!!', bg: COMIC_PALETTE.yellow, size: 14, isComicPop: true, tilt: -0.06, life: 0.7, maxLife: 0.7 });
+      } else {
+        p.shieldHp = ev.physics.shieldAmount;
+        p.shieldTimer = ev.physics.shieldDuration;
+        p.shieldModifier = s.modifier || 'none';
+        p.shieldFxStyle = s.fxStyle || '';
+        p.shieldChroma = s.chroma || null;
+        p.shieldSkillRef = s;
+        p.shieldPulseRadius = ev.physics.shieldPulseRadius;
+        p.shieldDamage = s.damage;
+        p.bassPulseTimer = s.fxStyle === 'boombox_barrier' ? 0.65 : 0;
+        p.thunderRamCd = 0;
+      }
       const r = ev.physics.shieldPulseRadius;
       st.slashes.push({ kind: 'shield_wave', x: p.x, y: p.y, r, color: s.color, chroma: s.chroma, life: 0.34, maxLife: 0.34 });
       if (s.fxStyle === 'infinity_barrier') {
         st.floatTexts.push({ x: p.x, y: p.y - 40, text: '無下限!!', bg: COMIC_PALETTE.cyan, size: 15, isComicPop: true, tilt: -0.08, life: 0.75, maxLife: 0.75 });
       } else if (s.fxStyle === 'thunder_aura') {
-        st.floatTexts.push({ x: p.x, y: p.y - 40, text: '雷之呼吸!!', bg: COMIC_PALETTE.yellow, size: 14, isComicPop: true, tilt: -0.08, life: 0.7, maxLife: 0.7 });
+        st.floatTexts.push({ x: p.x, y: p.y - 40, text: '帶電衝撞!!', bg: COMIC_PALETTE.lime, size: 14, isComicPop: true, tilt: -0.08, life: 0.7, maxLife: 0.7 });
       } else if (s.fxStyle === 'hero_cape') {
-        st.floatTexts.push({ x: p.x, y: p.y - 40, text: '絕對防禦!!', bg: COMIC_PALETTE.yellow, size: 14, isComicPop: true, tilt: -0.08, life: 0.7, maxLife: 0.7 });
+        st.floatTexts.push({ x: p.x, y: p.y - 40, text: '絕對霸體!!', bg: COMIC_PALETTE.yellow, size: 15, isComicPop: true, tilt: -0.08, life: 0.75, maxLife: 0.75 });
+      } else if (s.fxStyle === 'boombox_barrier') {
+        audio.playBassPulse();
+        st.floatTexts.push({ x: p.x, y: p.y - 40, text: 'BASS PULSE!!', bg: COMIC_PALETTE.cyan, size: 14, isComicPop: true, tilt: -0.08, life: 0.7, maxLife: 0.7 });
       }
       if (s.modifier === 'timeStop') {
         audio.playTimeStop();
@@ -3492,28 +3860,42 @@ export class WorkshopController {
       audio.playSummonPop();
       const cnt = ev.physics.summonCount;
       const cap = ev.physics.maxActiveMinions;
+      const isShadowClone = s.fxStyle === 'shadow_clone';
+      if (isShadowClone) {
+        // Puff smoke on the real player too so all 1:1 bodies emerge together!
+        st.slashes.push({ kind: 'smoke_puff', x: p.x, y: p.y, life: 0.36, maxLife: 0.36 });
+      }
+      const randRingOff = Math.random() * Math.PI * 2;
       for (let i = 0; i < cnt; i++) {
         if (st.minions.length >= cap) st.minions.shift();
-        const a = angle + (i - (cnt - 1) / 2) * 0.65;
-        const mx = clamp(p.x + Math.cos(a) * 44, 24, this.stageW - 24);
-        const my = clamp(p.y + Math.sin(a) * 44, 24, this.stageH - 24);
+        const a = isShadowClone
+          ? randRingOff + (Math.PI * 2 * i) / Math.max(1, cnt)
+          : angle + (i - (cnt - 1) / 2) * 0.65;
+        const spawnR = isShadowClone ? 54 : 44;
+        const mx = clamp(p.x + Math.cos(a) * spawnR, 28, this.stageW - 28);
+        const my = clamp(p.y + Math.sin(a) * spawnR, 28, this.stageH - 28);
         // Playful comic "POP!" white smoke puff at every summon landing spot!
-        st.slashes.push({ kind: 'smoke_puff', x: mx, y: my, life: 0.32, maxLife: 0.32 });
+        st.slashes.push({ kind: 'smoke_puff', x: mx, y: my, life: 0.34, maxLife: 0.34 });
         st.minions.push({
           x: mx,
           y: my,
-          angle,
-          radius: ev.physics.minionRadius,
+          angle: a,
+          ownerName: this.build?.name || '玩家',
+          radius: isShadowClone ? 21 : ev.physics.minionRadius,
           hp: ev.physics.minionHp,
           maxHp: ev.physics.minionHp,
           damage: ev.physics.minionDamage,
-          speed: s.modifier === 'kamikaze' ? ev.physics.minionSpeed * 1.45 : ev.physics.minionSpeed,
+          speed: isShadowClone ? Math.max(255, ev.physics.minionSpeed * 1.15) : s.modifier === 'kamikaze' ? ev.physics.minionSpeed * 1.45 : ev.physics.minionSpeed,
           fireCd: 0.3 + i * 0.15,
           fireInterval: ev.physics.minionFireInterval,
           range: ev.physics.minionRange,
           life: ev.physics.minionDuration,
           maxLife: ev.physics.minionDuration,
           packIdx: i,
+          cloneStrafeDir: i % 2 === 0 ? 1 : -1,
+          cloneMoveAngle: a,
+          cloneMoveTimer: 0.15 + i * 0.08,
+          walkPhase: Math.random() * 6,
           color: s.color,
           chroma: s.chroma,
           skillRef: s,
@@ -3881,6 +4263,53 @@ export class WorkshopController {
       x: clamp(nx, 26, this.stageW - 26),
       y: clamp(ny, 26, this.stageH - 26),
     }));
+
+    // Step Straight-Line Rapid ORA-ORA Multi-Fist Flurry in Practice Range!
+    if (st.oraBarrages?.length) {
+      for (let bi = st.oraBarrages.length - 1; bi >= 0; bi--) {
+        const b = st.oraBarrages[bi];
+        b.timer -= dt;
+        while (b.timer <= 0 && b.fired < b.total) {
+          b.timer += b.interval;
+          const idx = b.fired++;
+          const liveA = Math.atan2(this.dummyMouse.y - p.y, this.dummyMouse.x - p.x);
+          const side = idx % 2 === 0 ? -1 : 1;
+          const lat = side * (7 + (idx % 3) * 4.5);
+          const perpX = -Math.sin(liveA) * lat;
+          const perpY = Math.cos(liveA) * lat;
+          const a = liveA + (Math.random() - 0.5) * 0.045;
+          const pSpd = b.ev.physics.projSpeed * 1.16;
+          audio.playOraPunch(idx);
+          applyWeaponRecoil(p, liveA, 0.24);
+          st.projectiles.push({
+            x: p.x + Math.cos(liveA) * 24 + perpX,
+            y: p.y + Math.sin(liveA) * 24 + perpY,
+            vx: Math.cos(a) * pSpd,
+            vy: Math.sin(a) * pSpd,
+            angle: a,
+            fistSide: side,
+            radius: Math.max(8, Math.round(b.ev.physics.projRadius * 0.94)),
+            damage: b.perDmg,
+            knockback: Math.round(b.ev.physics.knockback * 0.42),
+            color: b.skill.color,
+            chroma: b.skill.chroma,
+            chromaOffset: idx,
+            skillRef: b.skill,
+            visualModel: b.skill.visualModel,
+            customPolygon: b.skill.customPolygon,
+            modifier: b.skill.modifier || 'none',
+            fxStyle: 'ora_fists',
+            bouncesLeft: b.skill.modifier === 'ricochet' ? 2 : 0,
+            pierceHit: false,
+            life: (b.ev.physics.projRange * 1.05) / pSpd,
+          });
+          if (idx > 0 && idx % 4 === 0) {
+            st.floatTexts.push({ x: p.x + Math.cos(liveA) * 30 + perpX, y: p.y - 26 + perpY * 0.4, text: 'ORA!', bg: COMIC_PALETTE.yellow, size: 12, isComicPop: true, tilt: side * 0.1, life: 0.34, maxLife: 0.34 });
+          }
+        }
+        if (b.fired >= b.total) st.oraBarrages.splice(bi, 1);
+      }
+    }
     stepMeleeState(p, dt, Math.atan2(this.dummyMouse.y - p.y, this.dummyMouse.x - p.x), this.getDummyMeleeHooks());
     if (!p.dashAnim) {
       p.squashX += (1 - p.squashX) * Math.min(1, dt * 14);
@@ -3970,12 +4399,164 @@ export class WorkshopController {
           }
         }
       }
-      d.vx += (targetX - d.x) * (this.dummyMoveMode ? 7.5 : 14) * dt;
-      d.vy += (targetY - d.y) * (this.dummyMoveMode ? 7.5 : 14) * dt;
-      d.vx *= Math.pow(0.08, dt);
-      d.vy *= Math.pow(0.08, dt);
-      d.x = clamp(d.x + d.vx * dt, 50, this.stageW - 50);
-      d.y = clamp(d.y + d.vy * dt, 50, this.stageH - 50);
+      if (d.rootTimer > 0) {
+        d.rootTimer = Math.max(0, d.rootTimer - dt);
+        d.vx = 0;
+        d.vy = 0;
+      } else {
+        const inOil = (st.oilSlicks || []).some((o) => Math.hypot(d.x - o.x, d.y - o.y) <= o.radius + d.radius * 0.5);
+        const oilMul = inOil ? 0.58 : 1;
+        d.vx += (targetX - d.x) * (this.dummyMoveMode ? 7.5 : 14) * oilMul * dt;
+        d.vy += (targetY - d.y) * (this.dummyMoveMode ? 7.5 : 14) * oilMul * dt;
+        d.vx *= Math.pow(0.08, dt);
+        d.vy *= Math.pow(0.08, dt);
+        d.x = clamp(d.x + d.vx * dt, 50, this.stageW - 50);
+        d.y = clamp(d.y + d.vy * dt, 50, this.stageH - 50);
+      }
+    }
+
+    // Embedded Explosive Nails (`nail_gun`) timer detonation on Practice Dummy
+    if (d.nailData && d.nailData.stacks > 0) {
+      d.nailData.timer -= dt;
+      if (d.nailData.timer <= 0) {
+        const nd = d.nailData;
+        const boomDmg = nd.perDmg * nd.stacks;
+        nd.stacks = 0;
+        audio.playNailDetonate();
+        st.slashes.push({ kind: 'starburst', x: d.x, y: d.y, r: 42, color: nd.color, seed: 1.7, life: 0.28, maxLife: 0.28 });
+        this.spawnDummyShards(d.x, d.y, '#FFE600', 8);
+        this.damageDummy(boomDmg, 65, 0, nd.color, 'projectile');
+        st.floatTexts.push({ x: d.x, y: d.y - 38, text: `釘爆 +${boomDmg}!`, bg: '#FF6B00', size: 14, isComicPop: true, tilt: -0.08, life: 0.6, maxLife: 0.6 });
+      }
+    }
+
+    // Step Deployable Riot Walls, Hologram Decoys, Oil Slicks & Rolling Wrecking Balls
+    for (let i = st.riotWalls.length - 1; i >= 0; i--) {
+      const rw = st.riotWalls[i];
+      rw.life -= dt;
+      rw.flash = Math.max(0, (rw.flash || 0) - dt);
+      if (rw.life <= 0 || rw.hp <= 0) {
+        this.spawnDummyShards(rw.x, rw.y, rw.color, 10);
+        st.riotWalls.splice(i, 1);
+      }
+    }
+    for (let i = st.decoys.length - 1; i >= 0; i--) {
+      st.decoys[i].life -= dt;
+      if (st.decoys[i].life <= 0) st.decoys.splice(i, 1);
+    }
+    for (let i = st.oilSlicks.length - 1; i >= 0; i--) {
+      st.oilSlicks[i].life -= dt;
+      if (st.oilSlicks[i].life <= 0) st.oilSlicks.splice(i, 1);
+    }
+    for (let i = st.rollingBalls.length - 1; i >= 0; i--) {
+      const rb = st.rollingBalls[i];
+      rb.x += rb.vx * dt;
+      rb.y += rb.vy * dt;
+      rb.life -= dt;
+      rb.hitDummyCd = Math.max(0, (rb.hitDummyCd || 0) - dt);
+      if (rb.hitDummyCd <= 0 && Math.hypot(d.x - rb.x, d.y - rb.y) <= rb.radius + d.radius) {
+        rb.hitDummyCd = 0.45;
+        audio.playPipeBonk();
+        this.damageDummy(Math.round(rb.damage * 0.58), rb.knockback, rb.angle, rb.color, 'aoe', rb.skillRef);
+        this.spawnDummyShards(d.x, d.y, '#FF6B00', 8);
+        st.floatTexts.push({ x: d.x, y: d.y - 38, text: 'CRUSH!!', bg: '#FF6B00', size: 15, isComicPop: true, tilt: -0.1, life: 0.55, maxLife: 0.55 });
+      }
+      const hitEdge = rb.x <= rb.radius + 10 || rb.x >= this.stageW - rb.radius - 10 || rb.y <= rb.radius + 10 || rb.y >= this.stageH - rb.radius - 10;
+      if (rb.life <= 0 || hitEdge) {
+        audio.playAoeBlast(0.75);
+        st.slashes.push({ kind: 'starburst', x: rb.x, y: rb.y, r: rb.blastRadius, color: rb.color, chroma: rb.chroma, seed: 2.1, life: 0.34, maxLife: 0.34 });
+        spawnBlastCrater(st.decals, rb.x, rb.y, rb.blastRadius, rb.color);
+        this.spawnDummyShards(rb.x, rb.y, rb.color, 12);
+        if (Math.hypot(d.x - rb.x, d.y - rb.y) <= rb.blastRadius + d.radius) {
+          this.damageDummy(Math.round(rb.damage * 0.65), rb.knockback, Math.atan2(d.y - rb.y, d.x - rb.x), rb.color, 'aoe', rb.skillRef);
+        }
+        // Apply AoE Modifiers on Wrecking Ball detonation!
+        const safeX = clamp(rb.x - Math.cos(rb.angle || 0) * 14, 34, this.stageW - 34);
+        const safeY = clamp(rb.y - Math.sin(rb.angle || 0) * 14, 34, this.stageH - 34);
+        if (rb.modifier === 'cluster' && !rb.isClusterChild) {
+          for (let c = 0; c < 3; c++) {
+            const ca = (rb.angle || 0) + (Math.PI * 2 * c) / 3 + 0.35;
+            const cSpd = 340;
+            st.rollingBalls.push({
+              x: safeX + Math.cos(ca) * 10,
+              y: safeY + Math.sin(ca) * 10,
+              vx: Math.cos(ca) * cSpd,
+              vy: Math.sin(ca) * cSpd,
+              angle: ca,
+              radius: 12,
+              blastRadius: Math.max(36, Math.round(rb.blastRadius * 0.56)),
+              damage: Math.max(10, Math.round(rb.damage * 0.44)),
+              knockback: Math.round(rb.knockback * 0.6),
+              color: COMIC_PALETTE.yellow,
+              chroma: rb.chroma,
+              modifier: 'none',
+              isClusterChild: true,
+              skillRef: rb.skillRef,
+              hitDummyCd: 0,
+              life: 0.34,
+              maxLife: 0.34,
+            });
+          }
+        } else if (rb.modifier === 'burnZone') {
+          st.hazardZones.push({
+            x: safeX,
+            y: safeY,
+            radius: Math.max(54, Math.round(rb.blastRadius * 0.96)),
+            dps: Math.max(12, Math.round(rb.damage * 0.38)),
+            fxStyle: '',
+            tickAccum: 0,
+            life: 3.2,
+            maxLife: 3.2,
+          });
+        } else if (rb.modifier === 'vortex') {
+          audio.playVortex();
+          st.vortexZones.push({
+            x: safeX,
+            y: safeY,
+            radius: Math.max(88, Math.round(rb.blastRadius * 1.25)),
+            life: 2.4,
+            maxLife: 2.4,
+          });
+        }
+        st.rollingBalls.splice(i, 1);
+      }
+    }
+
+    // Active Shield Periodic Specials: Boombox Bass Pulse & Thunder Ram Zap!
+    if (p.shieldTimer > 0 && p.shieldHp > 0) {
+      if (p.shieldFxStyle === 'boombox_barrier') {
+        p.bassPulseTimer = (p.bassPulseTimer || 0) - dt;
+        if (p.bassPulseTimer <= 0) {
+          p.bassPulseTimer = 0.65;
+          const r = p.shieldPulseRadius || 105;
+          audio.playBassPulse();
+          st.slashes.push({ kind: 'shield_wave', x: p.x, y: p.y, r, color: COMIC_PALETTE.cyan, chroma: p.shieldChroma, life: 0.28, maxLife: 0.28 });
+          if (Math.hypot(d.x - p.x, d.y - p.y) <= r + d.radius) {
+            const kbA = Math.atan2(d.y - p.y, d.x - p.x);
+            this.damageDummy(Math.max(8, Math.round((p.shieldDamage || 24) * 0.4)), 145, kbA, COMIC_PALETTE.cyan, 'shield', p.shieldSkillRef);
+          }
+          for (const pr of st.projectiles) {
+            if (pr.fromDummy && Math.hypot(pr.x - p.x, pr.y - p.y) <= r + pr.radius) {
+              pr.fromDummy = false;
+              pr.vx = -pr.vx * 1.25;
+              pr.vy = -pr.vy * 1.25;
+              pr.angle = Math.atan2(pr.vy, pr.vx);
+              pr.color = COMIC_PALETTE.cyan;
+              st.floatTexts.push({ x: pr.x, y: pr.y - 24, text: 'BOUNCE!', bg: COMIC_PALETTE.cyan, size: 12, isComicPop: true, tilt: -0.06, life: 0.5, maxLife: 0.5 });
+            }
+          }
+        }
+      } else if (p.shieldFxStyle === 'thunder_aura') {
+        p.thunderRamCd = Math.max(0, (p.thunderRamCd || 0) - dt);
+        if (p.thunderRamCd <= 0 && Math.hypot(d.x - p.x, d.y - p.y) <= 22 + d.radius + 14) {
+          p.thunderRamCd = 0.52;
+          audio.playZapShock();
+          const hitA = Math.atan2(d.y - p.y, d.x - p.x);
+          this.damageDummy(Math.max(16, Math.round((p.shieldDamage || 24) * 0.85)), 110, hitA, COMIC_PALETTE.lime, 'shield', p.shieldSkillRef);
+          this.spawnDummyShards(d.x, d.y, COMIC_PALETTE.yellow, 8);
+          st.floatTexts.push({ x: d.x, y: d.y - 38, text: 'ZAP!!', bg: COMIC_PALETTE.yellow, size: 15, isComicPop: true, tilt: -0.1, life: 0.55, maxLife: 0.55 });
+        }
+      }
     }
 
     for (let i = st.grenades.length - 1; i >= 0; i--) {
@@ -3988,8 +4569,15 @@ export class WorkshopController {
         const bx = g.sx + (g.tx - g.sx) * 0.58;
         const by = g.sy + (g.ty - g.sy) * 0.58;
         const bCol = resolveChromaColor(g.chroma, g.color, st.elapsed, 0);
-        spawnPaintSplat(st.decals, bx, by, bCol, 15);
-        this.spawnDummyShards(bx, by, bCol, 5);
+        const miniR = Math.round(g.radius * 0.65);
+        spawnPaintSplat(st.decals, bx, by, bCol, miniR * 0.55);
+        st.slashes.push({ kind: 'starburst', x: bx, y: by, r: miniR, color: bCol, chroma: g.chroma, seed: 1.3, life: 0.26, maxLife: 0.26 });
+        st.floatTexts.push({ x: bx, y: by - 26, text: 'BOUNCE!', bg: COMIC_PALETTE.yellow, size: 13, isComicPop: true, tilt: -0.08, life: 0.5, maxLife: 0.5 });
+        this.spawnDummyShards(bx, by, bCol, 7);
+        const bDist = Math.hypot(d.x - bx, d.y - by);
+        if (bDist <= miniR + d.radius) {
+          this.damageDummy(Math.round(g.damage * 0.48), Math.round(g.knockback * 0.55), Math.atan2(d.y - by, d.x - bx), bCol, 'aoe', g.skillRef);
+        }
       }
       if (g.timer <= 0) {
         audio.playAoeBlast(g.radius / 130);
@@ -4202,6 +4790,7 @@ export class WorkshopController {
       onHitTarget: (_t, dmg, kb, ang, col, m) => this.damageDummy(dmg, kb, ang, col, 'summon', m.skillRef),
       onFloatText: (x, y, text, bg, size) => st.floatTexts.push({ x, y, text, bg, size, isComicPop: true, tilt: -0.08, life: 0.65, maxLife: 0.65 }),
       onSpawnSparks: (x, y, col, n) => this.spawnDummyShards(x, y, col, n),
+      onSmokePuff: (x, y) => st.slashes.push({ kind: 'smoke_puff', x, y, life: 0.34, maxLife: 0.34 }),
       onExplosion: (x, y, rad, dmg, m) => {
         st.slashes.push({ kind: 'starburst', x, y, r: rad, color: m.color, chroma: m.chroma, seed: Math.random() * 6, life: 0.3, maxLife: 0.3 });
         this.spawnDummyShards(x, y, m.color || '#FFE600', 12);
@@ -4224,10 +4813,15 @@ export class WorkshopController {
       const m = st.minions[i];
       m.life -= dt;
       if (m.life <= 0) {
-        if (!detonateClockworkBot(m, specialMinionHooks)) {
+        if (!detonateClockworkBot(m, specialMinionHooks) && !detonateShadowClone(m, specialMinionHooks)) {
           st.slashes.push({ kind: 'smoke_puff', x: m.x, y: m.y, dark: true, life: 0.34, maxLife: 0.34 });
         }
         st.minions.splice(i, 1);
+        continue;
+      }
+      if (m.fxStyle === 'shadow_clone') {
+        const scRes = stepShadowCloneMinion(m, d, dt, specialMinionHooks);
+        if (scRes.detonated) st.minions.splice(i, 1);
         continue;
       }
       if (m.modifier !== 'mirror' && m.modifier !== 'kamikaze') {
@@ -4367,9 +4961,14 @@ export class WorkshopController {
           d.y = clamp(oy, 40, this.stageH - 40);
           st.slashes.push({ kind: 'swap_clap', sx: ox, sy: oy, ex: p.x, ey: p.y, color: th.color, chroma: th.chroma, life: 0.44, maxLife: 0.44 });
           st.floatTexts.push({ x: p.x, y: p.y - 42, text: 'CLAP!', bg: '#9B4DFF', size: 16, isComicPop: true, tilt: -0.08, life: 0.78, maxLife: 0.78 });
+        } else if (th.fxStyle === 'shadow_bind') {
+          // Bespoke Tether: 影子模仿束縛 -> Does NOT pull; roots target in place for 1.2s!
+          audio.playShadowRoot();
+          d.rootTimer = 1.2;
+          st.slashes.push({ kind: 'shadow_bind_hit', sx: p.x, sy: p.y, ex: d.x, ey: d.y, life: 0.65, maxLife: 0.65 });
+          st.floatTexts.push({ x: d.x, y: d.y - 40, text: '影縛定身 1.2s!!', bg: '#1D5BFF', size: 15, isComicPop: true, tilt: -0.08, life: 0.85, maxLife: 0.85 });
         } else {
-          if (th.fxStyle === 'shadow_bind') audio.playShadowBind();
-          else if (!th.fxStyle) audio.playHeavyChainDrag();
+          if (!th.fxStyle || th.fxStyle === 'scrap_hook') audio.playHeavyChainDrag();
           else audio.playChainLatch();
           const pullDx = p.x - d.x;
           const pullDy = p.y - d.y;
@@ -4378,10 +4977,7 @@ export class WorkshopController {
           d.x = clamp(d.x + (pullDx / pullDist) * moveDist, 40, this.stageW - 40);
           d.y = clamp(d.y + (pullDy / pullDist) * moveDist, 40, this.stageH - 40);
           applyCameraKick(st, th.angle + Math.PI, 3.8);
-          if (th.fxStyle === 'shadow_bind') {
-            st.slashes.push({ kind: 'shadow_bind_hit', sx: p.x, sy: p.y, ex: d.x, ey: d.y, life: 0.48, maxLife: 0.48 });
-          }
-          const popLabel = th.fxStyle === 'shadow_bind' ? '影子模仿術!!' : th.fxStyle === 'kurapika_chain' ? '律法鎖鏈!!' : 'HOOKED!!';
+          const popLabel = th.fxStyle === 'kurapika_chain' ? '律法鎖鏈!!' : 'HOOKED!!';
           st.floatTexts.push({ x: d.x, y: d.y - 40, text: popLabel, bg: COMIC_PALETTE.yellow, size: 15, isComicPop: true, tilt: -0.08, life: 0.78, maxLife: 0.78 });
           if (th.modifier === 'soulBind') {
             st.soulBinds.push({ sx: p.x, sy: p.y, tx: d.x, ty: d.y, maxDist: 205, color: th.color, fxStyle: th.fxStyle || '', life: th.bindDuration, maxLife: th.bindDuration });
@@ -4449,6 +5045,36 @@ export class WorkshopController {
         }
       }
       if (pr.fromDummy) {
+        // Check Deployable Riot Wall blocking dummy projectile!
+        let blockedByWall = false;
+        for (const rw of st.riotWalls) {
+          if (pointToSegmentDist(pr.x, pr.y, rw.x1, rw.y1, rw.x2, rw.y2).dist <= pr.radius + rw.thickness * 0.6) {
+            rw.hp -= pr.damage;
+            rw.flash = 0.1;
+            audio.playShieldBlock();
+            this.spawnDummyShards(pr.x, pr.y, '#00D4FF', 6);
+            st.floatTexts.push({ x: rw.x, y: rw.y - 22, text: '防爆擋彈!', bg: COMIC_PALETTE.cyan, size: 12, isComicPop: true, tilt: -0.05, life: 0.48, maxLife: 0.48 });
+            blockedByWall = true;
+            break;
+          }
+        }
+        if (blockedByWall) { st.projectiles.splice(i, 1); continue; }
+
+        // Check Skate Slide Decoy absorbing dummy projectile!
+        let absorbedByDecoy = false;
+        for (let di = st.decoys.length - 1; di >= 0; di--) {
+          const dec = st.decoys[di];
+          if (Math.hypot(pr.x - dec.x, pr.y - dec.y) <= pr.radius + dec.radius) {
+            audio.playShieldBlock();
+            this.spawnDummyShards(dec.x, dec.y, COMIC_PALETTE.cyan, 10);
+            st.floatTexts.push({ x: dec.x, y: dec.y - 30, text: '誘餌擋槍!', bg: COMIC_PALETTE.cyan, size: 13, isComicPop: true, tilt: -0.08, life: 0.55, maxLife: 0.55 });
+            st.decoys.splice(di, 1);
+            absorbedByDecoy = true;
+            break;
+          }
+        }
+        if (absorbedByDecoy) { st.projectiles.splice(i, 1); continue; }
+
         if (Math.hypot(pr.x - p.x, pr.y - p.y) <= pr.radius + 22) {
           if (p.shieldHp > 0 && p.shieldModifier === 'parry') {
             const hitRimA = Math.atan2(pr.y - p.y, pr.x - p.x);
@@ -4497,13 +5123,37 @@ export class WorkshopController {
         continue;
       }
       if (Math.hypot(pr.x - d.x, pr.y - d.y) <= pr.radius + d.radius) {
+        const applyProjHit = () => {
+          let hitDmg = pr.damage;
+          let hitKb = pr.knockback;
+          if (pr.fxStyle === 'heavy_sniper') {
+            const ls = computeSniperLongshotMul(pr.sx, pr.sy, d.x, d.y);
+            if (ls.isLongshot) {
+              hitDmg = Math.round(hitDmg * ls.mul);
+              st.floatTexts.push({ x: d.x, y: d.y - 44, text: `LONGSHOT ${ls.mul.toFixed(2)}×!`, bg: COMIC_PALETTE.yellow, size: 14, isComicPop: true, tilt: -0.08, life: 0.65, maxLife: 0.65 });
+            }
+          } else if (pr.fxStyle === 'bone_buckshot' && pr.sx != null && Math.hypot(d.x - pr.sx, d.y - pr.sy) <= 170) {
+            hitKb = Math.round(hitKb * 1.38);
+          }
+          this.damageDummy(hitDmg, hitKb, Math.atan2(pr.vy, pr.vx), pr.color, pr.sourceType || 'projectile', pr.skillRef);
+          if (pr.fxStyle === 'nail_gun') {
+            const nailRes = addNailStack(d, p, pr.damage, pr.color);
+            if (nailRes.burst) {
+              audio.playNailDetonate();
+              st.slashes.push({ kind: 'starburst', x: d.x, y: d.y, r: 58, color: '#FF6B00', seed: 2.4, life: 0.32, maxLife: 0.32 });
+              this.spawnDummyShards(d.x, d.y, '#FFE600', 12);
+              this.damageDummy(nailRes.burstDmg, 110, Math.atan2(pr.vy, pr.vx), '#FF6B00', 'projectile', pr.skillRef);
+              st.floatTexts.push({ x: d.x, y: d.y - 46, text: `3釘爆裂 +${nailRes.burstDmg}!!`, bg: '#FF6B00', size: 15, isComicPop: true, tilt: -0.1, life: 0.72, maxLife: 0.72 });
+            }
+          }
+        };
         if (pr.modifier === 'pierce') {
           if (!pr.pierceHit) {
             pr.pierceHit = true;
-            this.damageDummy(pr.damage, pr.knockback, Math.atan2(pr.vy, pr.vx), pr.color, pr.sourceType || 'projectile', pr.skillRef);
+            applyProjHit();
           }
         } else {
-          this.damageDummy(pr.damage, pr.knockback, Math.atan2(pr.vy, pr.vx), pr.color, pr.sourceType || 'projectile', pr.skillRef);
+          applyProjHit();
           st.projectiles.splice(i, 1);
           continue;
         }
@@ -4578,8 +5228,12 @@ export class WorkshopController {
       else drawComicHazardZone(ctx, hz);
     }
     for (const vz of st.vortexZones) drawComicVortexZone(ctx, vz, st.elapsed);
+    for (const oil of st.oilSlicks || []) drawOilSlickFx(ctx, oil, st.elapsed);
     renderUltimateGroundLayer(ctx, st);
     for (const tz of st.timeStops) drawComicTimeStopZone(ctx, tz);
+    for (const rw of st.riotWalls || []) drawRiotWallFx(ctx, rw, st.elapsed);
+    for (const dec of st.decoys || []) drawDecoyCloneFx(ctx, dec, st.elapsed, this.playerAvatar);
+    for (const rb of st.rollingBalls || []) drawRollingWreckingBallFx(ctx, rb, st.elapsed);
 
     // Interactive Slider Ghost Preview drawn right on the stage!
     if (this.ghostPreview.alpha > 0.02) {
@@ -4625,6 +5279,7 @@ export class WorkshopController {
       else if (sl.kind === 'swap_clap') drawSwapClapFx(ctx, { ...sl, color: slCol });
       else if (sl.kind === 'odm_zip') drawOdmZipFx(ctx, { ...sl, color: slCol });
       else if (sl.kind === 'shadow_bind_hit') drawShadowBindHitFx(ctx, sl);
+      else if (sl.kind === 'table_flip_wave') drawTableFlipWaveFx(ctx, sl);
       else drawComicDashTrail(ctx, sl, st.elapsed);
     }
     for (const sb of st.soulBinds) drawSoulBindLink(ctx, sb, st.elapsed);
@@ -4670,6 +5325,8 @@ export class WorkshopController {
     ctx.fillText(`木樁 ${Math.ceil(d.hp)}`, 0, d.radius + 19);
     ctx.restore();
     if (d.markTimer > 0) drawComicPlasmaMark(ctx, d.x, d.y, st.elapsed);
+    if (d.rootTimer > 0) drawShadowRootFx(ctx, d.x, d.y, d.radius, st.elapsed);
+    if (d.nailData?.stacks > 0) drawEmbeddedNailsFx(ctx, d.x, d.y, d.radius, d.nailData, st.elapsed);
     if (st.timeStops.some((tz) => Math.hypot(d.x - tz.x, d.y - tz.y) <= tz.radius + d.radius)) {
       drawTimeFreezeBrackets(ctx, d.x, d.y, d.radius);
     }
@@ -4701,6 +5358,7 @@ export class WorkshopController {
     }
     if (st.player.shieldTimer > 0 && st.player.shieldFxStyle === 'hero_cape') {
       drawComicFighterAura(ctx, st.player.x, st.player.y, 22, 'hero_cape', st.player.angle, st.elapsed);
+      drawSuperArmorAuraFx(ctx, st.player.x, st.player.y, 22, st.elapsed);
     }
     drawAvatarFighter(ctx, st.player.x, st.player.y, st.player.angle, this.playerAvatar, {
       accent: COMIC_PALETTE.playerBlue,

@@ -1,7 +1,7 @@
 // comicFx.js — Offscreen Halftone/Hatching Pattern Cache + Hi-Fi Rush / Spider-Verse Cel-Shaded Canvas 2D Primitives
 
 import { clamp } from './balance.js';
-import { drawAvatar } from './avatar.js';
+import { drawAvatar, drawAvatarFighter } from './avatar.js';
 import { resolveChromaAccent, resolveChromaColor } from './chroma.js';
 
 export const COMIC_PALETTE = {
@@ -1783,56 +1783,72 @@ export function drawComicIaidoMarks(ctx, x, y, progress = 0.5) {
 /**
  * Helper: Draws a crisp Comic Cel-Shaded Fist oriented along +X
  */
-function drawComicFistShape(ctx, scale, mainColor, cuffColor = '#FFE600') {
+function drawComicFistShape(ctx, scale, mainColor, cuffColor = '#FFE600', fistSide = 1) {
   ctx.save();
-  ctx.scale(scale, scale);
+  ctx.scale(scale, scale * (fistSide < 0 ? -1 : 1));
 
-  // Speed streaks behind fist
-  ctx.strokeStyle = COMIC_PALETTE.ink;
-  ctx.lineWidth = 2.2;
+  // Long blazing straight-line comic punch speed-blur streaks behind fist
+  ctx.strokeStyle = mainColor;
+  ctx.lineWidth = 3.2;
+  ctx.lineCap = 'round';
   ctx.beginPath();
-  ctx.moveTo(-22, -7); ctx.lineTo(-10, -7);
-  ctx.moveTo(-26, 0); ctx.lineTo(-11, 0);
-  ctx.moveTo(-22, 7); ctx.lineTo(-10, 7);
+  ctx.moveTo(-36, -6); ctx.lineTo(-10, -6);
+  ctx.moveTo(-44, 0); ctx.lineTo(-11, 0);
+  ctx.moveTo(-34, 6); ctx.lineTo(-10, 6);
+  ctx.stroke();
+
+  ctx.strokeStyle = '#FFFFFF';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(-32, -3); ctx.lineTo(-12, -3);
+  ctx.moveTo(-38, 2.5); ctx.lineTo(-12, 2.5);
+  ctx.stroke();
+
+  ctx.strokeStyle = COMIC_PALETTE.ink;
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  ctx.moveTo(-26, -8); ctx.lineTo(-10, -8);
+  ctx.moveTo(-30, 0); ctx.lineTo(-11, 0);
+  ctx.moveTo(-25, 8); ctx.lineTo(-10, 8);
   ctx.stroke();
 
   // Wrist cuff
   ctx.fillStyle = cuffColor;
   ctx.strokeStyle = COMIC_PALETTE.ink;
-  ctx.lineWidth = 2.6;
+  ctx.lineWidth = 1.9;
   ctx.beginPath();
-  ctx.roundRect(-14, -7.5, 9, 15, 3);
+  ctx.roundRect(-14, -7.2, 8.5, 14.4, 2.6);
   ctx.fill();
   ctx.stroke();
 
   // Main fist body (chunky heroic glove)
   ctx.fillStyle = mainColor;
   ctx.beginPath();
-  ctx.roundRect(-6, -10.5, 19, 21, 5.5);
+  ctx.roundRect(-6, -10, 18.5, 20, 5);
   ctx.fill();
   ctx.stroke();
 
   // 4 segmented knuckles along front right edge
   ctx.strokeStyle = COMIC_PALETTE.ink;
-  ctx.lineWidth = 2;
+  ctx.lineWidth = 1.6;
   for (let k = -1; k <= 1; k++) {
     ctx.beginPath();
-    ctx.moveTo(4, k * 5.2);
-    ctx.lineTo(13, k * 5.2);
+    ctx.moveTo(4, k * 5);
+    ctx.lineTo(12.5, k * 5);
     ctx.stroke();
   }
 
-  // Folded thumb on top/side
+  // Folded thumb on side
   ctx.fillStyle = mainColor;
   ctx.beginPath();
-  ctx.roundRect(-3, 5.5, 11, 6.2, 3);
+  ctx.roundRect(-3, 5.2, 10.5, 5.8, 2.6);
   ctx.fill();
   ctx.stroke();
 
   // Bright comic cel highlight on upper knuckles
   ctx.fillStyle = '#FFFFFF';
   ctx.beginPath();
-  ctx.roundRect(-2, -8, 10, 3.6, 2);
+  ctx.roundRect(-2, -7.6, 9.5, 3.2, 1.8);
   ctx.fill();
 
   ctx.restore();
@@ -1939,7 +1955,7 @@ export function drawAnimeProjectile(ctx, pr, elapsed = 0) {
     ctx.fillStyle = '#DCE4EC';
     ctx.fill();
     ctx.strokeStyle = COMIC_PALETTE.ink;
-    ctx.lineWidth = 2.6;
+    ctx.lineWidth = 1.9;
     ctx.lineJoin = 'round';
     ctx.stroke();
 
@@ -1958,8 +1974,9 @@ export function drawAnimeProjectile(ctx, pr, elapsed = 0) {
     ctx.save();
     ctx.translate(pr.x, pr.y);
     ctx.rotate(pr.angle || 0);
-    const scale = Math.max(0.88, (pr.radius || 10) / 10);
-    drawComicFistShape(ctx, scale, isStand ? '#00D4FF' : '#9B4DFF', '#FFE600');
+    const scale = Math.max(0.84, (pr.radius || 10) / 10.5);
+    const mainCol = isStand ? '#00D4FF' : (pr.color || '#9B4DFF');
+    drawComicFistShape(ctx, scale, mainCol, '#FFE600', pr.fistSide || 1);
     ctx.restore();
     return true;
   }
@@ -3002,45 +3019,59 @@ export function drawAnimeMinion(ctx, m, elapsed = 0, ownerAvatar = null) {
   }
 
   if (fx === 'shadow_clone') {
-    const bob = Math.sin(elapsed * 18 + (m.x || 0) * 0.1) * 2.5;
+    const isBurst = (m.cloneBurst || 0) > 0;
     const facingLeft = Math.cos(m.angle || 0) < 0;
-    ctx.save();
-    ctx.translate(m.x, m.y + bob);
+    const isAlly = !m.isEnemy;
 
-    // Shadow
-    ctx.fillStyle = COMIC_PALETTE.shadow;
-    ctx.beginPath();
-    ctx.ellipse(3, 14, 13, 6, 0, 0, Math.PI * 2);
-    ctx.fill();
+    // Subtle owner-only dashed golden foot ring so YOU know which bodies are your clones;
+    // enemies see a 100% 1:1 indistinguishable real player!
+    if (isAlly) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.ellipse(m.x, m.y + 18, 20, 9, 0, 0, Math.PI * 2);
+      ctx.strokeStyle = '#FFE600';
+      ctx.lineWidth = 2;
+      ctx.setLineDash([4, 3]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.restore();
+    }
 
-    // Cyan ninja chakra clone aura ring
-    ctx.beginPath();
-    ctx.arc(0, 0, 19, 0, Math.PI * 2);
-    ctx.fillStyle = 'rgba(0, 212, 255, 0.18)';
-    ctx.fill();
-    ctx.strokeStyle = '#00D4FF';
-    ctx.lineWidth = 2.2;
-    ctx.setLineDash([5, 4]);
-    ctx.stroke();
-    ctx.setLineDash([]);
-
-    // Draw REAL mini copy of the Owner's Avatar!
-    ctx.globalAlpha = 0.92;
-    drawAvatar(ctx, ownerAvatar, {
-      radius: 15,
-      flipX: facingLeft,
-      expression: 'attack',
+    drawAvatarFighter(ctx, m.x, m.y, m.angle || 0, ownerAvatar, {
+      radius: 21,
+      accent: isAlly ? COMIC_PALETTE.playerBlue : COMIC_PALETTE.enemyPink,
       flash: m.flash > 0 ? 1 : 0,
+      isEnemy: Boolean(m.isEnemy),
+      squashX: isBurst ? 1.24 : 1.04,
+      squashY: isBurst ? 0.8 : 0.96,
+      leanAngle: isBurst ? (facingLeft ? -0.22 : 0.22) : 0,
+      moving: true,
+      walkPhase: m.walkPhase || elapsed,
+      expression: isBurst ? 'attack' : 'idle',
       time: elapsed,
     });
-    ctx.globalAlpha = 1;
 
-    // Tiny explosive seal tag on clone forehead/chest when charging!
+    // Identical 1:1 player HP bar + name plate so opponents genuinely get tricked!
+    ctx.save();
+    const barW = 58;
+    const barY = m.y - 21 - 20;
     const hpPct = clamp(m.hp / Math.max(1, m.maxHp), 0, 1);
     ctx.fillStyle = COMIC_PALETTE.ink;
-    ctx.fillRect(-14, -25, 28, 5);
-    ctx.fillStyle = COMIC_PALETTE.yellow;
-    ctx.fillRect(-13, -24, 26 * hpPct, 3);
+    ctx.fillRect(m.x - barW / 2 - 2, barY - 2, barW + 4, 10);
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(m.x - barW / 2, barY, barW, 6);
+    ctx.fillStyle = isAlly ? COMIC_PALETTE.lime : COMIC_PALETTE.enemyPink;
+    ctx.fillRect(m.x - barW / 2, barY, barW * hpPct, 6);
+    const label = m.ownerName ? (isAlly ? `${m.ownerName} [影]` : m.ownerName) : (isAlly ? '影分身' : '');
+    if (label) {
+      ctx.font = '900 12px Impact, "Arial Black", "Noto Sans TC", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.strokeStyle = '#FFFFFF';
+      ctx.lineWidth = 3.5;
+      ctx.strokeText(label, m.x, barY - 5);
+      ctx.fillStyle = COMIC_PALETTE.ink;
+      ctx.fillText(label, m.x, barY - 5);
+    }
     ctx.restore();
     return true;
   }
@@ -4755,4 +4786,335 @@ export function drawObstacleDamageCracks(ctx, obs) {
   }
   ctx.restore();
 }
+
+// ===== 8 NEW BESPOKE COMIC VFX FOR OVERHAULED SKILL MECHANICS =====
+
+/**
+ * 1. Deployable Physical Riot Barricade Wall (`riot_wall`)
+ */
+export function drawRiotWallFx(ctx, w, elapsed = 0) {
+  const halfW = Math.hypot(w.x2 - w.x1, w.y2 - w.y1) * 0.5 || 48;
+  const hpRatio = clamp((w.hp || 0) / Math.max(1, w.maxHp || 100), 0, 1);
+  const fade = clamp((w.life || 1) / 0.35, 0, 1);
+  ctx.save();
+  ctx.globalAlpha = fade;
+  ctx.translate(w.x, w.y);
+  ctx.rotate((w.angle || 0) + Math.PI / 2);
+
+  // Hard comic drop shadow
+  ctx.fillStyle = COMIC_PALETTE.shadow;
+  ctx.beginPath();
+  ctx.roundRect(-halfW + 4, -7 + 4, halfW * 2, 16, 4);
+  ctx.fill();
+
+  // Main riot shield metal plate
+  ctx.fillStyle = (w.flash || 0) > 0 ? '#FFFFFF' : (w.color || '#1D5BFF');
+  ctx.strokeStyle = COMIC_PALETTE.ink;
+  ctx.lineWidth = 2.4;
+  ctx.beginPath();
+  ctx.roundRect(-halfW, -8, halfW * 2, 16, 4);
+  ctx.fill();
+  ctx.stroke();
+
+  // Armored view-slit + hazard yellow stripes
+  ctx.fillStyle = '#E0F7FF';
+  ctx.fillRect(-halfW * 0.52, -4, halfW * 1.04, 4.5);
+  ctx.strokeStyle = COMIC_PALETTE.ink;
+  ctx.lineWidth = 1.4;
+  ctx.strokeRect(-halfW * 0.52, -4, halfW * 1.04, 4.5);
+
+  ctx.fillStyle = '#FFE600';
+  ctx.fillRect(-halfW + 5, 3, halfW * 2 - 10, 3);
+
+  // Visual cracks when damaged
+  if (hpRatio < 0.7) {
+    ctx.strokeStyle = COMIC_PALETTE.ink;
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.moveTo(-12, -7); ctx.lineTo(-4, 0); ctx.lineTo(-10, 7);
+    if (hpRatio < 0.4) {
+      ctx.moveTo(14, -7); ctx.lineTo(6, 1); ctx.lineTo(16, 7);
+    }
+    ctx.stroke();
+  }
+
+  // Mini HP bar above wall
+  ctx.fillStyle = COMIC_PALETTE.ink;
+  ctx.fillRect(-24, -15, 48, 5);
+  ctx.fillStyle = hpRatio > 0.4 ? '#00D4FF' : '#FF1E6E';
+  ctx.fillRect(-23, -14, Math.round(46 * hpRatio), 3);
+  ctx.restore();
+}
+
+/**
+ * 2. Street Hologram Decoy (`skate_slide`)
+ */
+export function drawDecoyCloneFx(ctx, dec, elapsed = 0, avatar = null) {
+  const fade = clamp((dec.life || 0) / Math.min(0.45, dec.maxLife || 1.4), 0, 1);
+  const flicker = 0.68 + Math.sin(elapsed * 28) * 0.14;
+  ctx.save();
+  ctx.globalAlpha = fade * flicker;
+  ctx.translate(dec.x, dec.y);
+
+  // Cyan dashed holo ring
+  ctx.beginPath();
+  ctx.arc(0, 0, 25, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(0, 212, 255, 0.18)';
+  ctx.fill();
+  ctx.strokeStyle = '#00D4FF';
+  ctx.lineWidth = 2;
+  ctx.setLineDash([5, 4]);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  drawAvatar(ctx, avatar, {
+    radius: 20,
+    flipX: Math.cos(dec.angle || 0) < 0,
+    expression: 'victory',
+    time: elapsed,
+  });
+
+  // Mini "DECOY" pill
+  ctx.globalAlpha = fade;
+  ctx.fillStyle = COMIC_PALETTE.ink;
+  ctx.beginPath();
+  ctx.roundRect(-20, -34, 40, 13, 4);
+  ctx.fill();
+  ctx.fillStyle = '#00D4FF';
+  ctx.font = '800 9px "Noto Sans TC", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('DECOY', 0, -27.5);
+  ctx.restore();
+}
+
+/**
+ * 3. Glossy Comic Oil Slick Puddle (`street_drift` 4th segment)
+ */
+export function drawOilSlickFx(ctx, oil, elapsed = 0) {
+  const fade = clamp((oil.life || 0) / Math.min(0.6, oil.maxLife || 3.2), 0, 1);
+  ctx.save();
+  ctx.globalAlpha = fade * 0.88;
+  ctx.translate(oil.x, oil.y);
+  ctx.beginPath();
+  ctx.ellipse(0, 0, oil.radius, oil.radius * 0.72, 0.2, 0, Math.PI * 2);
+  ctx.fillStyle = '#18181F';
+  ctx.fill();
+  ctx.strokeStyle = COMIC_PALETTE.ink;
+  ctx.lineWidth = 2.2;
+  ctx.stroke();
+
+  // Comic rainbow oil sheen arcs
+  ctx.strokeStyle = '#00D4FF';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.ellipse(-oil.radius * 0.22, -oil.radius * 0.14, oil.radius * 0.36, oil.radius * 0.16, -0.25, 0, Math.PI);
+  ctx.stroke();
+  ctx.strokeStyle = '#FF1E6E';
+  ctx.beginPath();
+  ctx.ellipse(oil.radius * 0.2, oil.radius * 0.14, oil.radius * 0.3, oil.radius * 0.12, 0.35, Math.PI, Math.PI * 2);
+  ctx.stroke();
+  ctx.restore();
+}
+
+/**
+ * 4. Rolling Spiked Iron Wrecking Ball (`wrecking_ball`)
+ */
+export function drawRollingWreckingBallFx(ctx, rb, elapsed = 0) {
+  const r = rb.radius || 22;
+  const spin = elapsed * 14;
+  ctx.save();
+  ctx.translate(rb.x, rb.y);
+
+  // Dust speed trail behind ball
+  const backA = (rb.angle || 0) + Math.PI;
+  for (let i = 1; i <= 3; i++) {
+    ctx.fillStyle = 'rgba(201, 194, 182, 0.55)';
+    ctx.beginPath();
+    ctx.arc(Math.cos(backA) * (r * 0.85 * i), Math.sin(backA) * (r * 0.85 * i), r * (0.45 - i * 0.08), 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Hard shadow
+  ctx.fillStyle = COMIC_PALETTE.shadow;
+  ctx.beginPath();
+  ctx.ellipse(4, r * 0.65, r * 0.95, r * 0.45, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Rotating spikes
+  ctx.save();
+  ctx.rotate(spin);
+  for (let i = 0; i < 8; i++) {
+    const a = (i * Math.PI) / 4;
+    ctx.fillStyle = i % 2 === 0 ? '#FF6B00' : '#FFE600';
+    ctx.strokeStyle = COMIC_PALETTE.ink;
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.moveTo(Math.cos(a - 0.18) * (r * 0.86), Math.sin(a - 0.18) * (r * 0.86));
+    ctx.lineTo(Math.cos(a) * (r * 1.38), Math.sin(a) * (r * 1.38));
+    ctx.lineTo(Math.cos(a + 0.18) * (r * 0.86), Math.sin(a + 0.18) * (r * 0.86));
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  }
+
+  // Heavy iron sphere body
+  ctx.beginPath();
+  ctx.arc(0, 0, r, 0, Math.PI * 2);
+  ctx.fillStyle = '#374151';
+  ctx.fill();
+  ctx.strokeStyle = COMIC_PALETTE.ink;
+  ctx.lineWidth = 2.4;
+  ctx.stroke();
+
+  // Rivet band + highlight
+  ctx.fillStyle = '#9CA3AF';
+  ctx.beginPath();
+  ctx.arc(-r * 0.28, -r * 0.28, r * 0.3, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+  ctx.restore();
+}
+
+/**
+ * 5. Forward Table-Flip Seismic Concrete Wave (`table_flip`)
+ */
+export function drawTableFlipWaveFx(ctx, ef) {
+  const alpha = clamp(ef.life / ef.maxLife, 0, 1);
+  const prog = 1 - alpha;
+  const r = (ef.radius || 170) * (0.45 + prog * 0.6);
+  ctx.save();
+  ctx.globalAlpha = clamp(alpha * 1.4, 0, 1);
+  ctx.translate(ef.x, ef.y);
+  ctx.rotate(ef.angle || 0);
+
+  // Expanding orange/white seismic ground fan
+  ctx.beginPath();
+  ctx.moveTo(0, 0);
+  ctx.arc(0, 0, r, -0.96, 0.96);
+  ctx.closePath();
+  ctx.fillStyle = 'rgba(255, 107, 0, 0.24)';
+  ctx.fill();
+  ctx.strokeStyle = COMIC_PALETTE.ink;
+  ctx.lineWidth = 2.6;
+  ctx.stroke();
+
+  // Flying concrete slabs surging outward across the 110° fan!
+  const slabCount = 7;
+  for (let i = 0; i < slabCount; i++) {
+    const a = -0.82 + (1.64 * i) / (slabCount - 1);
+    const dist = r * (0.52 + (i % 2) * 0.28);
+    const sx = Math.cos(a) * dist;
+    const sy = Math.sin(a) * dist;
+    const lift = Math.sin(prog * Math.PI) * 18;
+    ctx.save();
+    ctx.translate(sx, sy - lift);
+    ctx.rotate(a + prog * 1.6 * (i % 2 === 0 ? 1 : -1));
+    ctx.fillStyle = i % 2 === 0 ? '#D6CFC2' : '#FFE600';
+    ctx.strokeStyle = COMIC_PALETTE.ink;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(-11, -7); ctx.lineTo(10, -9); ctx.lineTo(13, 6); ctx.lineTo(-8, 9);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  }
+  ctx.restore();
+}
+
+/**
+ * 6. Embedded Explosive Steel Nails sticking out of hit target (`nail_gun`)
+ */
+export function drawEmbeddedNailsFx(ctx, x, y, radius, nailData, elapsed = 0) {
+  const count = nailData?.stacks || 0;
+  if (count <= 0) return;
+  const blink = Math.sin(elapsed * 32) > 0;
+  ctx.save();
+  ctx.translate(x, y);
+  for (let i = 0; i < count; i++) {
+    const a = -Math.PI * 0.78 + i * 0.75;
+    ctx.save();
+    ctx.rotate(a);
+    ctx.fillStyle = '#E5E7EB';
+    ctx.strokeStyle = COMIC_PALETTE.ink;
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.roundRect(radius - 3, -2, 13, 4, 1);
+    ctx.fill();
+    ctx.stroke();
+    // Blinking hot orange explosive nail head!
+    ctx.fillStyle = blink ? '#FF1E6E' : '#FFE600';
+    ctx.beginPath();
+    ctx.arc(radius + 11, 0, 3.6, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  }
+  ctx.restore();
+}
+
+/**
+ * 7. Shadow Imitation Root Tendrils (`shadow_bind`)
+ */
+export function drawShadowRootFx(ctx, x, y, radius, elapsed = 0) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.beginPath();
+  ctx.ellipse(0, 6, radius + 12, radius * 0.65, 0, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(17, 17, 17, 0.78)';
+  ctx.fill();
+  ctx.strokeStyle = '#1D5BFF';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  // Grasping jagged ink shadow claws gripping the target's ankles
+  const pulse = Math.sin(elapsed * 16) * 2;
+  ctx.fillStyle = '#111111';
+  ctx.strokeStyle = '#FFFFFF';
+  ctx.lineWidth = 1.3;
+  for (let i = 0; i < 6; i++) {
+    const a = (i * Math.PI) / 3 + elapsed * 0.6;
+    const rx = Math.cos(a) * (radius + 2);
+    const ry = Math.sin(a) * (radius * 0.6 + 4);
+    ctx.beginPath();
+    ctx.moveTo(rx * 1.35, ry * 1.35);
+    ctx.lineTo(rx * 0.45, ry * 0.45 - 6 + pulse);
+    ctx.lineTo(rx * 0.85, ry * 1.15);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+/**
+ * 8. Heroic Super Armor Aura (`hero_cape` — immune to KB/pull/CC!)
+ */
+export function drawSuperArmorAuraFx(ctx, x, y, radius, elapsed = 0) {
+  const pulse = 1 + Math.sin(elapsed * 14) * 0.08;
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.beginPath();
+  ctx.arc(0, 0, (radius + 11) * pulse, 0, Math.PI * 2);
+  ctx.strokeStyle = COMIC_PALETTE.ink;
+  ctx.lineWidth = 3.8;
+  ctx.stroke();
+  ctx.strokeStyle = '#FFE600';
+  ctx.lineWidth = 2.2;
+  ctx.stroke();
+
+  // Crisp gold "霸體" micro-pill overhead
+  ctx.fillStyle = COMIC_PALETTE.ink;
+  ctx.beginPath();
+  ctx.roundRect(-16, -radius - 22, 32, 13, 4);
+  ctx.fill();
+  ctx.fillStyle = '#FFE600';
+  ctx.font = '800 9.5px "Noto Sans TC", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('霸體', 0, -radius - 15.5);
+  ctx.restore();
+}
+
 

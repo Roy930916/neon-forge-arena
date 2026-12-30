@@ -167,3 +167,82 @@ export function detonateClockworkBot(m, hooks) {
   }
   return true;
 }
+
+/**
+ * Steps a 1:1 Player Shadow Clone (`shadow_clone`):
+ * Moves chaotically & unpredictably like a real player (zig-zag juking, strafe fakes, sudden sidestep bursts, occasional ambush rush)
+ * so opponents genuinely confuse clones for the real player! Detonates on contact, death, or expiry.
+ * Returns { handled: boolean, detonated?: boolean }.
+ */
+export function stepShadowCloneMinion(m, target, dt, hooks) {
+  if (m.fxStyle !== 'shadow_clone') return { handled: false, detonated: false };
+
+  m.walkPhase = (m.walkPhase || 0) + dt * 1.15;
+  m.cloneBurst = Math.max(0, (m.cloneBurst || 0) - dt);
+  m.cloneMoveTimer = (m.cloneMoveTimer || 0) - dt;
+
+  const toTarget = target ? Math.atan2(target.y - m.y, target.x - m.x) : (m.angle || 0);
+  const distToTarget = target ? Math.hypot(target.x - m.x, target.y - m.y) : 999;
+
+  if (m.cloneMoveTimer <= 0 || m.cloneMoveAngle == null) {
+    m.cloneMoveTimer = 0.24 + Math.random() * 0.34;
+    const roll = Math.random();
+    const side = m.cloneStrafeDir || ((m.packIdx || 0) % 2 === 0 ? 1 : -1);
+    if (Math.random() < 0.45) m.cloneStrafeDir = -side;
+
+    if (roll < 0.36) {
+      // Erratic lateral zig-zag juke around arena / enemy
+      m.cloneMode = 'strafe';
+      m.cloneMoveAngle = toTarget + side * (1.1 + Math.random() * 0.85);
+    } else if (roll < 0.62) {
+      // Feint dart / fake retreat in a random angle like dodging shots
+      m.cloneMode = 'feint';
+      m.cloneMoveAngle = Math.random() * Math.PI * 2;
+    } else if (roll < 0.84) {
+      // Chaotic weaving rush toward nearest enemy to threaten detonation
+      m.cloneMode = 'rush';
+      m.cloneMoveAngle = toTarget + (Math.random() - 0.5) * 0.65;
+    } else {
+      // Sudden micro-dash sidestep burst!
+      m.cloneMode = 'hop';
+      m.cloneBurst = 0.18;
+      m.cloneMoveAngle = toTarget + side * (0.65 + Math.random() * 0.9);
+      hooks.onSmokePuff?.(m.x, m.y);
+    }
+  }
+
+  // Real-player-like speed (~260 px/s, bursting to ~400 px/s during micro-hops)
+  const baseSpd = Math.max(252, m.speed * 1.05);
+  const spd = m.cloneBurst > 0 ? baseSpd * 1.58 : baseSpd;
+  const vx = Math.cos(m.cloneMoveAngle) * spd;
+  const vy = Math.sin(m.cloneMoveAngle) * spd;
+
+  const bounceRes = hooks.movePinball(m, vx * dt, vy * dt);
+  if (bounceRes.bouncedX || bounceRes.bouncedY) {
+    m.cloneMoveAngle = Math.atan2(bounceRes.bouncedY ? -vy : vy, bounceRes.bouncedX ? -vx : vx) + (Math.random() - 0.5) * 0.5;
+    m.cloneMoveTimer = Math.min(m.cloneMoveTimer, 0.22);
+  }
+
+  // Aim like a real player: usually face target, occasionally flick in movement direction
+  m.angle = target && distToTarget < 420 && m.cloneMode !== 'feint' ? toTarget : m.cloneMoveAngle;
+
+  // Detonate on close proximity to enemy!
+  if (target && distToTarget <= m.radius + target.radius + 14) {
+    detonateShadowClone(m, hooks);
+    return { handled: true, detonated: true };
+  }
+
+  return { handled: true, detonated: false };
+}
+
+/**
+ * Triggers 1:1 Shadow Clone ninja-smoke explosion (on contact, shot down, or expiry).
+ */
+export function detonateShadowClone(m, hooks) {
+  if (m.fxStyle !== 'shadow_clone') return false;
+  if (hooks.isAudible?.()) audio.playAoeBlast(0.5);
+  hooks.onSmokePuff?.(m.x, m.y);
+  hooks.onExplosion?.(m.x, m.y, 72, Math.round(m.damage * 2.0), m);
+  hooks.onFloatText?.(m.x, m.y - 34, 'POOF! 分身爆破!', '#FFE600', 13);
+  return true;
+}

@@ -788,6 +788,49 @@ class SynthAudio {
     this.playTone({ type: 'triangle', freqStart: 920, freqEnd: 1540, duration: 0.08, volume: 0.24 });
     this.playTone({ type: 'square', freqStart: 540, freqEnd: 320, duration: 0.065, volume: 0.16, delay: 0.015 });
   }
+
+  playOraPunch(stepIdx = 0) {
+    // Snappy rapid-fire straight punch thump with left/right pitch alternation ("ORA-ORA-ORA!")
+    const pitch = 1 + (stepIdx % 2 === 0 ? 0.08 : -0.05) + Math.min(0.18, stepIdx * 0.016);
+    this.playTone({ type: 'triangle', freqStart: 320 * pitch, freqEnd: 88 * pitch, duration: 0.055, volume: 0.24 });
+    this.playNoise({ duration: 0.042, volume: 0.2, filterFreq: 2100 * pitch, filterType: 'bandpass' });
+  }
+
+  playWallDeploy() {
+    // Heavy metallic riot shield barricade slam!
+    this.playTone({ type: 'square', freqStart: 220, freqEnd: 68, duration: 0.16, volume: 0.34 });
+    this.playNoise({ duration: 0.1, volume: 0.26, filterFreq: 1400, filterType: 'bandpass' });
+  }
+
+  playBassPulse() {
+    // Punchy street boombox subwoofer bass drop!
+    this.playTone({ type: 'sine', freqStart: 135, freqEnd: 46, duration: 0.22, volume: 0.38 });
+    this.playTone({ type: 'triangle', freqStart: 260, freqEnd: 92, duration: 0.12, volume: 0.2 });
+  }
+
+  playZapShock() {
+    // Crisp crackling lightning ram shock!
+    this.playTone({ type: 'sawtooth', freqStart: 1420, freqEnd: 420, duration: 0.09, volume: 0.28 });
+    this.playNoise({ duration: 0.08, volume: 0.24, filterFreq: 3200, filterType: 'highpass' });
+  }
+
+  playTableFlip() {
+    // Seismic ground slam + concrete rumble!
+    this.playTone({ type: 'sawtooth', freqStart: 165, freqEnd: 38, duration: 0.34, volume: 0.42 });
+    this.playNoise({ duration: 0.28, volume: 0.38, filterFreq: 680, filterType: 'lowpass' });
+  }
+
+  playNailDetonate() {
+    // Metallic pop-crack explosion!
+    this.playTone({ type: 'square', freqStart: 740, freqEnd: 180, duration: 0.12, volume: 0.28 });
+    this.playNoise({ duration: 0.1, volume: 0.28, filterFreq: 2400, filterType: 'bandpass' });
+  }
+
+  playShadowRoot() {
+    // Deep ink-snare bind!
+    this.playTone({ type: 'sawtooth', freqStart: 290, freqEnd: 95, duration: 0.2, volume: 0.28 });
+    this.playTone({ type: 'triangle', freqStart: 120, freqEnd: 58, duration: 0.24, volume: 0.26, delay: 0.03 });
+  }
 }
 
 export const audio = new SynthAudio();

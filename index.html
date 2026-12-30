@@ -195,7 +195,7 @@
 
         <!-- BEGINNER ONE-CLICK STARTER LOADOUTS PANEL (SHOWN IN STARTER MODE) -->
         <div id="starter-loadouts-panel" class="starter-loadouts-panel hidden">
-          <div class="starter-panel-hint">點一下直接套用 3 招不重複流派，馬上開打！下方隨時可換 10 種幻彩特效：</div>
+          <div class="starter-panel-hint">點擊直接套用 3 招不重複流派開戰；切至「進階微調」可自訂數值與 10 種幻彩。</div>
           <div id="starter-loadout-list" class="starter-loadout-list"></div>
         </div>
 
@@ -223,7 +223,7 @@
 
         <!-- COMPACT 1-LINE SPECIAL MODIFIER STRIP (CONSUMES 12-18 PTS OF 100-PT BUDGET) -->
         <div class="mod-strip" id="skill-mod-strip">
-          <span class="mod-label">改造</span>
+          <span class="mod-label">改造 <em id="cost-modifier" class="hidden"></em></span>
           <div class="mod-pills" id="skill-mod-pills"></div>
         </div>
 
@@ -348,16 +348,8 @@
           </div>
         </div>
 
-        <!-- Q ULTIMATE 100-PT ALLOCATION EDITOR (SHOWN WHEN Q SLOT SELECTED) -->
+        <!-- Q ULTIMATE 100-PT ALLOCATION EDITOR (SHOWN WHEN Q SLOT SELECTED; SWITCH ULTIMATE VIA 換 / SKILL LIBRARY) -->
         <div id="ult-editor-panel" class="ult-editor hidden">
-          <div class="ult-type-pills" id="ult-type-pills" role="group" aria-label="選擇大招種類">
-            <button type="button" class="ult-pill active" data-ult="kame_beam"><span data-icon="bolt" data-size="12"></span> 龜派砲</button>
-            <button type="button" class="ult-pill" data-ult="shrine_domain"><span data-icon="ult" data-size="12"></span> 伏魔殿</button>
-            <button type="button" class="ult-pill" data-ult="the_world"><span data-icon="clock" data-size="12"></span> 時停</button>
-            <button type="button" class="ult-pill" data-ult="serious_punch"><span data-icon="fire" data-size="12"></span> 認真拳</button>
-            <button type="button" class="ult-pill" data-ult="meteor_drop"><span data-icon="aoe" data-size="12"></span> 隕石</button>
-            <button type="button" class="ult-pill" data-ult="super_awaken"><span data-icon="star" data-size="12"></span> 覺醒</button>
-          </div>
           <div class="ult-desc-box" id="ult-desc-text">橫貫全場的超巨青白氣功波，持續掃射多段重擊並引爆油桶</div>
 
           <div class="slider-stack" id="ult-sliders">
@@ -727,21 +719,23 @@
               <input id="lib-search-input" type="text" placeholder="搜尋技能名稱或標籤..." autocomplete="off" />
               <button id="lib-search-clear" class="lib-search-clear hidden" type="button" title="清除搜尋"><span data-icon="close" data-size="12"></span></button>
             </div>
+            <button id="lib-active-tag-chip" class="lib-active-tag-chip hidden" type="button" title="點擊清除此標籤篩選"></button>
             <div class="lib-cat-pills" id="lib-cat-pills">
               <button type="button" class="lib-pill active" data-cat="all">全部</button>
-              <button type="button" class="lib-pill" data-cat="projectile"><span data-icon="projectile" data-size="13"></span> 彈道射擊</button>
-              <button type="button" class="lib-pill" data-cat="aoe"><span data-icon="aoe" data-size="13"></span> 範圍爆破</button>
-              <button type="button" class="lib-pill" data-cat="dash"><span data-icon="dash" data-size="13"></span> 位移斬擊</button>
-              <button type="button" class="lib-pill" data-cat="shield"><span data-icon="shield" data-size="13"></span> 防禦領域</button>
-              <button type="button" class="lib-pill" data-cat="summon"><span data-icon="summon" data-size="13"></span> 召喚分身</button>
-              <button type="button" class="lib-pill" data-cat="melee"><span data-icon="melee" data-size="13"></span> 武器揮砍</button>
-              <button type="button" class="lib-pill" data-cat="tether"><span data-icon="tether" data-size="13"></span> 鎖鏈鉤爪</button>
+              <button type="button" class="lib-pill" data-cat="projectile"><span data-icon="projectile" data-size="13"></span> 彈道</button>
+              <button type="button" class="lib-pill" data-cat="aoe"><span data-icon="aoe" data-size="13"></span> 爆破</button>
+              <button type="button" class="lib-pill" data-cat="dash"><span data-icon="dash" data-size="13"></span> 位移</button>
+              <button type="button" class="lib-pill" data-cat="shield"><span data-icon="shield" data-size="13"></span> 防禦</button>
+              <button type="button" class="lib-pill" data-cat="summon"><span data-icon="summon" data-size="13"></span> 召喚</button>
+              <button type="button" class="lib-pill" data-cat="melee"><span data-icon="melee" data-size="13"></span> 揮砍</button>
+              <button type="button" class="lib-pill" data-cat="tether"><span data-icon="tether" data-size="13"></span> 鎖鏈</button>
             </div>
           </div>
 
           <div class="lib-toolbar-row secondary">
             <div class="lib-filter-group" id="lib-source-pills">
               <button type="button" class="lib-mini-pill active" data-source="all">全部來源</button>
+              <button type="button" class="lib-mini-pill fav-filter" data-source="favorites" id="lib-fav-filter-btn"><span data-icon="star" data-size="12"></span> 收藏 (0)</button>
               <button type="button" class="lib-mini-pill anime" data-source="anime"><span data-icon="fire" data-size="12"></span> 動漫致敬</button>
               <button type="button" class="lib-mini-pill" data-source="builtin">經典內建</button>
               <button type="button" class="lib-mini-pill" data-source="custom">我的自訂</button>
@@ -765,9 +759,9 @@
           </div>
         </div>
 
-        <div class="lib-meta-bar">
-          <span id="lib-result-count">共 15 招技能</span>
-          <span class="lib-rule-note"><span data-icon="warn" data-size="12"></span> 嚴禁重複攜帶：已裝備於其他槽位之技能可直接互換</span>
+        <div class="lib-meta-bar" id="lib-meta-bar">
+          <span id="lib-result-count">共 41 招技能</span>
+          <span class="lib-rule-note" id="lib-rule-note"><span data-icon="info" data-size="12"></span> 嚴禁重複攜帶：已裝備於其他槽位之技能可直接互換</span>
         </div>
 
         <div id="lib-card-grid" class="lib-card-grid"></div>
@@ -1098,14 +1092,14 @@
         </div>
 
         <div class="settings-keys-box">
-          <div class="settings-keys-title">基本按鍵速查</div>
+          <div class="settings-keys-title">自訂戰鬥按鍵（點擊鍵帽後按下新鍵即可改綁）</div>
           <div class="settings-keys-grid">
-            <span><kbd>WASD</kbd> 自由走位</span>
-            <span><kbd>LMB</kbd> 技能 1</span>
-            <span><kbd>RMB</kbd> 技能 2</span>
-            <span><kbd>SPACE</kbd> 技能 3</span>
-            <span><kbd>Q</kbd> 必殺大招</span>
-            <span><kbd>ESC</kbd> 返回工坊</span>
+            <span class="keybind-item"><kbd>WASD</kbd> 自由走位</span>
+            <span class="keybind-item"><button type="button" class="keybind-btn" data-bind-action="skill0">LMB</button> 技能 1</span>
+            <span class="keybind-item"><button type="button" class="keybind-btn" data-bind-action="skill1">RMB</button> 技能 2</span>
+            <span class="keybind-item"><button type="button" class="keybind-btn" data-bind-action="skill2">SPACE</button> 技能 3</span>
+            <span class="keybind-item"><button type="button" class="keybind-btn" data-bind-action="ult">Q</button> 必殺大招</span>
+            <span class="keybind-item"><kbd>ESC</kbd> 返回工坊</span>
           </div>
         </div>
 
@@ -1115,6 +1109,9 @@
         </div>
       </div>
     </div>
+
+    <!-- COMIC SKILL TOOLTIP BUBBLE (VIEWPORT-CLAMPED) -->
+    <div id="lib-skill-tooltip" class="lib-skill-tooltip hidden" role="tooltip"></div>
 
     <!-- COMIC TOAST BANNER -->
     <div id="comic-toast" class="comic-toast hidden">已複製對手配點！</div>

@@ -78,8 +78,8 @@ export const SKILL_CATEGORIES = {
   aoe: {
     id: 'aoe',
     icon: 'aoe',
-    categoryTag: '手榴彈',
-    label: '投擲手榴彈',
+    categoryTag: '爆破',
+    label: '範圍爆破',
     costMod: 1.18,
   },
   dash: {
@@ -92,8 +92,8 @@ export const SKILL_CATEGORIES = {
   shield: {
     id: 'shield',
     icon: 'shield',
-    categoryTag: '護盾',
-    label: '脈衝護盾',
+    categoryTag: '防禦',
+    label: '防禦領域',
     costMod: 1.02,
   },
   summon: {
@@ -293,7 +293,7 @@ export const SKILL_APPEARANCES_BY_TYPE = {
     { id: 'turret', label: '重裝三角機兵', visualModel: 'turret', fxStyle: '', badge: '經典' },
     { id: 'swarmer', label: '突擊蜂群機', visualModel: 'swarmer', fxStyle: '', badge: '經典' },
     { id: 'fx:stand_spirit', label: '白金肌肉替身', visualModel: 'turret', fxStyle: 'stand_spirit', autoModifier: 'mirror', badge: '動漫', desc: '身旁浮空紫金肌肉替身＋連揮飛拳（自動搭替身）' },
-    { id: 'fx:shadow_clone', label: '本人造型影分身', visualModel: 'swarmer', fxStyle: 'shadow_clone', badge: '動漫', desc: '白煙召喚套用你本人造型的迷你影分身' },
+    { id: 'fx:shadow_clone', label: '1:1 亂動影分身', visualModel: 'swarmer', fxStyle: 'shadow_clone', badge: '動漫', desc: '白煙召喚多個與你 1:1 一模一樣的影分身滿場蛇皮亂動混淆對手' },
     { id: 'custom', label: '自訂多邊形', visualModel: 'custom', fxStyle: '', badge: 'JSON' },
   ],
   melee: [
@@ -1036,7 +1036,7 @@ export const DEFAULT_LOADOUT = {
 export const SKILL_BLUEPRINTS = [
   { skillId: 'builtin_plasma_pulse', source: 'builtin', name: '爆裂釘槍', fxStyle: 'nail_gun', type: 'projectile', damage: 34, size: 24, speedRange: 78, cooldown: 0.9, count: 2, dashSegments: 1, summonCount: 1, hasDamage: true, color: '#1D5BFF', visualModel: 'shard' },
   { skillId: 'builtin_rail_piercer', source: 'builtin', name: '重管狙擊砲', fxStyle: 'heavy_sniper', type: 'projectile', damage: 74, size: 24, speedRange: 94, cooldown: 1.4, count: 1, dashSegments: 1, summonCount: 1, hasDamage: true, color: '#1D5BFF', visualModel: 'shard' },
-  { skillId: 'builtin_scatter_orb', source: 'builtin', name: '三連碎骨散彈', fxStyle: 'bone_buckshot', type: 'projectile', damage: 16, size: 22, speedRange: 70, cooldown: 0.7, count: 5, dashSegments: 1, summonCount: 1, hasDamage: true, color: '#FFE600', visualModel: 'orb' },
+  { skillId: 'builtin_scatter_orb', source: 'builtin', name: '碎骨散彈砲', fxStyle: 'bone_buckshot', type: 'projectile', damage: 16, size: 22, speedRange: 70, cooldown: 0.7, count: 5, dashSegments: 1, summonCount: 1, hasDamage: true, color: '#FFE600', visualModel: 'orb' },
   { skillId: 'builtin_frag_grenade', source: 'builtin', name: '跳跳塗鴉彈', fxStyle: 'spray_can', type: 'aoe', damage: 56, size: 62, speedRange: 74, cooldown: 2.25, count: 1, dashSegments: 1, summonCount: 1, hasDamage: true, color: '#FF1E6E', visualModel: 'grenade' },
   { skillId: 'builtin_cluster_bomb', source: 'builtin', name: '震地大鐵球', fxStyle: 'wrecking_ball', type: 'aoe', damage: 24, size: 32, speedRange: 68, cooldown: 2.35, count: 3, dashSegments: 1, summonCount: 1, hasDamage: true, color: '#FF6B00', visualModel: 'grenade' },
   { skillId: 'builtin_dash_blink', source: 'builtin', name: '殘影滑步', fxStyle: 'skate_slide', type: 'dash', damage: 10, size: 10, speedRange: 74, cooldown: 1.5, count: 1, dashSegments: 2, summonCount: 1, hasDamage: false, color: '#00D4FF', visualModel: 'blade' },
@@ -1048,7 +1048,7 @@ export const SKILL_BLUEPRINTS = [
   { skillId: 'builtin_heavy_turret', source: 'builtin', name: '迷你跟屁砲', fxStyle: 'tail_cannon', type: 'summon', damage: 64, size: 70, speedRange: 62, cooldown: 3.6, count: 1, dashSegments: 1, summonCount: 1, hasDamage: true, color: '#B8FF00', visualModel: 'turret' },
   { skillId: 'builtin_assault_swarm', source: 'builtin', name: '街頭瘋狗隊', fxStyle: 'mad_dogs', type: 'summon', damage: 30, size: 26, speedRange: 52, cooldown: 3.5, count: 1, dashSegments: 1, summonCount: 3, hasDamage: true, color: '#FFE600', visualModel: 'swarmer' },
   { skillId: 'builtin_basic_blade', source: 'builtin', name: '街頭鐵管斬', fxStyle: 'street_pipe', type: 'melee', modifier: 'none', meleeShape: 'cone', damage: 34, size: 52, speedRange: 56, cooldown: 1.25, count: 1, dashSegments: 2, summonCount: 1, hasDamage: true, color: '#FFE600', visualModel: 'blade' },
-  { skillId: 'builtin_basic_hook', source: 'builtin', name: '廢鐵鉤爪', type: 'tether', modifier: 'none', damage: 28, size: 52, speedRange: 64, cooldown: 2.3, count: 1, dashSegments: 1, summonCount: 1, hasDamage: true, color: '#00D4FF', visualModel: 'hook' },
+  { skillId: 'builtin_basic_hook', source: 'builtin', name: '廢鐵鉤爪', fxStyle: 'scrap_hook', type: 'tether', modifier: 'none', damage: 28, size: 52, speedRange: 64, cooldown: 2.3, count: 1, dashSegments: 1, summonCount: 1, hasDamage: true, color: '#00D4FF', visualModel: 'hook' },
 
   // ===== 6 ANIME HOMAGE SETS — 18 CLASSIFIED SKILLS (ALL <= 100 PTS!) =====
   // 1. 🔮 咒術・無下限領域
@@ -1100,31 +1100,118 @@ export const STARTER_LOADOUTS = [
     id: 'starter_balanced',
     name: '街頭全能菜鳥',
     stars: 'LV.1 簡單',
-    desc: '爆裂釘槍點射＋跳跳塗鴉彈炸人＋殘影滑步保命，一秒上手',
+    level: 1,
+    desc: '點射牽制＋爆破逼位＋滑步保命，一秒上手',
     skillIds: ['builtin_plasma_pulse', 'builtin_frag_grenade', 'builtin_dash_blink'],
   },
   {
     id: 'starter_artillery',
     name: '拆遷重砲手',
     stars: 'LV.2 進階',
-    desc: '重管狙擊砲＋震地大鐵球連轟＋反彈電音罩，專炸掩體後敵人',
+    level: 2,
+    desc: '遠程狙擊壓制＋重砲轟炸，專治掩體老六',
     skillIds: ['builtin_rail_piercer', 'builtin_cluster_bomb', 'builtin_ion_shield'],
   },
   {
     id: 'starter_assassin',
     name: '滑步剃刀流',
     stars: 'LV.3 秀操作',
-    desc: '街頭鐵管斬劈子彈＋貼臉剃刀斬＋四連街頭漂移，貼臉連閃秀爆',
+    level: 3,
+    desc: '劈彈貼臉連斬＋四連高機動漂移，極致秀操作',
     skillIds: ['builtin_basic_blade', 'builtin_phantom_slash', 'builtin_quad_step'],
   },
   {
     id: 'starter_fortress',
     name: '發條龜殼陣',
     stars: 'LV.1 簡單',
-    desc: '暴走發條機圍毆＋硬派防爆牆撐坦＋廢鐵鉤爪把對手拉進來扁',
+    level: 1,
+    desc: '召喚圍毆＋防爆盾硬扛，鉤爪拉人進來扁',
     skillIds: ['builtin_drone_swarm', 'builtin_aegis_wall', 'builtin_basic_hook'],
   },
 ];
+
+export const SKILL_DESCRIPTIONS = {
+  builtin_plasma_pulse: '高速雙發爆裂鋼釘，命中後釘在敵人身上延遲小爆；疊滿 3 根立刻觸發大爆裂！',
+  builtin_rail_piercer: '超遠射程重管狙擊砲，飛得越遠傷害越高（最高 1.38 倍狙擊暴擊）並附帶破盾效果。',
+  builtin_scatter_orb: '近距離一次灑出 5 發碎骨散彈，貼臉造成 1.35 倍重擊退與超強瞬間爆發。',
+  builtin_frag_grenade: '真正二段彈跳塗鴉彈！第一跳小爆並留下減速塗鴉區，彈飛後第二跳引爆大範圍高傷。',
+  builtin_cluster_bomb: '砸出落地後向前高速滾動碾壓 230px 的巨型帶刺鐵球，沿途撞飛敵人、引爆油桶並於終點震爆！',
+  builtin_dash_blink: '2 段高速滑步閃避，並在起點留下 1.4 秒街頭全息誘餌分身，幫你擋下子彈與吸引召喚物仇恨！',
+  builtin_phantom_slash: '2 段交錯貼臉剃刀斬，兼顧高機動突進與連續近身切入傷害。',
+  builtin_quad_step: '4 段連續街頭甩尾漂移！第 4 段終點爆出雙層音爆環震退敵人，並在地板留下滑溜燒胎油漬。',
+  builtin_ion_shield: '開啟期間每 0.65 秒震出低音音波環，持續彈開近身敵人並把飛來的敵方手榴彈直接震飛反彈！',
+  builtin_aegis_wall: '在準星前方憑空架起一面 3.5 秒可破壞實體防爆盾牆，直接阻擋敵方子彈與卡住走位路線！',
+  builtin_drone_swarm: '放出 2 台越跑越快的暴走發條機撞牆彈跳衝撞，過熱自爆還會灑出 4 顆彈跳齒輪。',
+  builtin_heavy_turret: '召喚 1 座高血量高單傷的迷你砲台，幫你建立火力交叉網。',
+  builtin_assault_swarm: '召喚 3 隻街頭瘋狗三路包夾、伏地飛撲啃咬減速並觸發群體狂暴追擊。',
+  builtin_basic_blade: '近身揮砍可劈碎子彈；對護盾造成 1.8 倍破盾傷害，第 2 段附帶短暫敲暈。',
+  builtin_basic_hook: '射出廢鐵鉤爪將敵人硬扯到面前；勾到地圖上的爆炸油桶還能整顆拉過來當炸彈砸人！',
+  anime_hollow_purple: '轟出貫穿敵人與召喚物的巨型能量球，命中附帶厚重擊退壓迫感。',
+  anime_infinity_parry: '展開無下限防禦力場，開盾期間將敵方子彈以 1.35 倍高速原路反彈。',
+  anime_domain_burn: '投擲展開伏魔燃燒領域，落地留下 3.2 秒持續灼燒與減速地面區域。',
+  anime_kame_beam: '短暫蓄力後轟出橫貫全場的貫穿巨型雷射砲，遠距威懾力十足。',
+  anime_spirit_bomb: '投出巨大元氣爆彈，引爆瞬間向外彈射 3 顆子炸彈二次收割。',
+  anime_instant_tp: '全場唯一真・穿牆瞬移！3 段無視掩體與障礙物直接座標傳送，穿牆偷襲逃生神技。',
+  anime_ricochet_shuriken: '一次擲出 3 枚忍道手裡劍，命中牆壁或掩體可反彈 2 次打死角。',
+  anime_sub_bomb: '2 段高速替身脫身，起點落下綁有起爆符的圓木，0.75 秒後炸飛追兵。',
+  anime_shadow_boom: '白煙召喚多個與你 1:1 一模一樣的影分身滿場蛇皮亂動混淆對手，逼近、被打爆或到期皆觸發分身爆破！',
+  anime_thunder_iaido: '極速雷光突進穿過敵人並留下斬線，0.55 秒收刀喀嚓爆開追加傷害。',
+  anime_gravity_pull: '投出重力漩渦，落地持續把範圍內敵人吸向中心，極易銜接高傷連段。',
+  anime_swift_guard: '開盾大幅加速並讓全身纏繞雷電，直接高速衝撞敵人就能觸發感電傷害與短暫麻痺！',
+  anime_ora_barrage: '沿瞄準方向直線高速連射多發左右交替重拳彈幕，滿屏拳影壓制與疊連擊超爽！',
+  anime_the_world: '以自身為中心展開 1.4 秒時停結界，凍結進入範圍內的敵人與彈道。',
+  anime_stand_mirror: '召喚貼身同步替身，隨你每次出招聯動揮拳補射高傷氣彈。',
+  anime_serious_punch: '短暫蓄力後揮出毀滅性直線巨拳衝擊，單發重創並將敵人轟飛。',
+  anime_table_flip: '雙手插地向前掀翻大片碎石衝擊扇形波，震飛敵人同時直接清空範圍內敵方子彈與手榴彈！',
+  anime_hero_body: '超厚純防禦霸體披風氣場，開啟期間完全免疫擊退、鉤爪拉扯、減速與暈眩，硬頂彈幕逼近！',
+  anime_zangetsu: '揮刀甩出中距離貼地月牙劍氣；長按蓄力重劈後劍氣可貫穿掩體！',
+  anime_santoryu: '雙段揮砍可將敵方子彈高速彈反；命中或斬彈疊滿 3 層霸氣觸發煉獄鬼斬！',
+  anime_chainsaw: '長按持續高速自轉絞肉最長 1.5 秒，熱度越高範圍越廣、火星四濺。',
+  anime_water_breath: '3 段流暢前滑連斬，第 3 段或蓄力重劈會在地面留下減速水窪。',
+  anime_kurapika_chain: '射出律法鎖鏈拉回並拴住目標，若敵人硬扯斷鏈將觸發額外爆裂重傷。',
+  anime_odm_grapple: '勾中敵人可拉近，勾中牆壁或掩體則高速飛盪過去實現立體機動！',
+  anime_boogie_woogie: '擊掌瞬間與命中的敵人互換座標，把對手丟進毒圈、油桶或自己剛丟的炸彈裡！',
+  anime_shadow_bind: '貼地黑影可穿透掩體直追敵人，命中不拉人而是遠距死死定身 1.2 秒方便銜接爆發技！',
+};
+
+export function getSkillDescription(rawSkill) {
+  const s = sanitizeSkill(rawSkill);
+  if (SKILL_DESCRIPTIONS[s.skillId]) return SKILL_DESCRIPTIONS[s.skillId];
+  const ev = evaluateSkill(s);
+  const cat = SKILL_CATEGORIES[s.type];
+  const mod = ev.modifierDef;
+  if (mod && mod.id !== 'none') return `${cat.label}自訂技能：${mod.desc}。`;
+  if (s.type === 'dash' && !s.hasDamage) return `自訂純位移技能，提供 ${s.dashSegments} 段高速閃避走位與無敵幀。`;
+  if (s.type === 'shield') return `展開 ${ev.physics.shieldAmount} 吸收量防禦力場${s.hasDamage ? '並附帶周身反擊震波' : '，專注抵擋敵方爆發'}。`;
+  if (s.type === 'summon') return `召喚 ${s.summonCount} 隻自訂機兵（${ev.physics.minionHp} HP）協同作戰並持續壓制敵人。`;
+  if (s.type === 'melee') return `揮出 ${getMeleeShapeDef(s.meleeShape).label} 斬擊，可劈碎敵方子彈，長按可蓄力重劈。`;
+  if (s.type === 'tether') return `射出 ${ev.physics.tetherRange}px 鎖鏈鉤爪命中敵人並強行拉扯控場。`;
+  if (s.type === 'aoe') return `拋出 ${s.count} 顆高爆彈覆蓋 ${ev.physics.aoeRadius}px 半徑區域，逼迫對手走位。`;
+  return `發射 ${s.count} 發自訂彈道，射程 ${ev.physics.projRange}px，冷卻 ${s.cooldown.toFixed(2)} 秒。`;
+}
+
+/**
+ * Replaces misleading "DPS 0" on utility/defense/bomb-dash skills with clear functional metrics.
+ */
+export function formatSkillKeyMetric(rawSkill, preEval = null) {
+  const ev = preEval || evaluateSkill(rawSkill);
+  const s = ev.skill;
+  if (ev.theoreticalDps > 0) {
+    return { label: 'DPS', value: String(ev.theoreticalDps), isUtility: false };
+  }
+  if (s.type === 'shield') {
+    if (s.modifier === 'parry') return { label: '機能', value: '格擋／反彈', isUtility: true };
+    return { label: '護盾量', value: String(ev.physics.shieldAmount), isUtility: true };
+  }
+  if (s.type === 'dash') {
+    if (s.modifier === 'dropBomb') {
+      const bombDmg = Math.max(26, Math.round(s.damage * 0.9));
+      return { label: '爆傷', value: String(bombDmg), isUtility: false };
+    }
+    return { label: '純位移', value: `${s.dashSegments}段`, isUtility: true };
+  }
+  return { label: '機能', value: '戰術控場', isUtility: true };
+}
 
 export function cloneBuild(src) {
   return JSON.parse(JSON.stringify(src));
@@ -1139,18 +1226,31 @@ export function describeSkillTags(rawSkill) {
   const tags = [];
 
   if (s.type === 'dash') {
-    tags.push(s.hasDamage ? `${s.dashSegments}段斬擊` : `${s.dashSegments}段純閃`);
+    if (s.fxStyle === 'instant_tp') tags.push(`${s.dashSegments}段穿牆瞬移`);
+    else if (s.fxStyle === 'skate_slide') tags.push('留誘餌滑步');
+    else if (s.fxStyle === 'street_drift') tags.push('4段漂移油漬');
+    else tags.push(s.hasDamage ? `${s.dashSegments}段斬擊` : `${s.dashSegments}段純閃`);
     if (ev.physics.dashDist >= 290) tags.push('超遠突進');
     else if (s.cooldown <= 1.2) tags.push('極速連閃');
   } else if (s.type === 'aoe') {
-    tags.push(s.count > 1 ? `${s.count}連手榴彈` : '高爆手榴彈');
+    if (s.fxStyle === 'spray_can') tags.push('二段彈跳爆');
+    else if (s.fxStyle === 'table_flip') tags.push('掀地清彈幕');
+    else if (s.fxStyle === 'wrecking_ball') tags.push('滾動碾壓球');
+    else tags.push(s.count > 1 ? `${s.count}連手榴彈` : '高爆手榴彈');
     if (s.size >= 62) tags.push('巨型爆圈');
     else if (s.damage >= 50) tags.push('高傷紅圈');
   } else if (s.type === 'shield') {
-    tags.push(s.hasDamage ? '反擊護盾' : '純防禦盾');
+    if (s.fxStyle === 'riot_wall') tags.push('實體防爆牆');
+    else if (s.fxStyle === 'hero_cape') tags.push('霸體免控');
+    else if (s.fxStyle === 'boombox_barrier') tags.push('音波彈雷');
+    else if (s.fxStyle === 'thunder_aura') tags.push('帶電衝撞');
+    else tags.push(s.hasDamage ? '反擊護盾' : '純防禦盾');
     if (ev.physics.shieldAmount >= 100) tags.push('厚盾吸收');
   } else if (s.type === 'summon') {
-    tags.push(`召喚${s.summonCount}機兵`);
+    if (s.fxStyle === 'shadow_clone') tags.push('1:1亂動影分身');
+    else if (s.fxStyle === 'mad_dogs') tags.push('三路瘋狗咬');
+    else if (s.fxStyle === 'clockwork_bot') tags.push('彈珠過熱機');
+    else tags.push(`召喚${s.summonCount}機兵`);
     if (ev.physics.minionHp >= 95) tags.push('重裝砲台');
     else if (s.summonCount >= 3) tags.push('蜂群壓制');
   } else if (s.type === 'melee') {
@@ -1159,11 +1259,17 @@ export function describeSkillTags(rawSkill) {
     if (ev.physics.meleeRadius >= 125) tags.push('超大刀弧');
     else if (s.cooldown <= 1.2) tags.push('快刀連擊');
   } else if (s.type === 'tether') {
-    tags.push('強控鎖鏈');
+    if (s.fxStyle === 'shadow_bind') tags.push('穿牆定身1.2s');
+    else if (s.fxStyle === 'scrap_hook') tags.push('拉人＋勾油桶');
+    else tags.push('強控鎖鏈');
     if (ev.physics.tetherRange >= 500) tags.push('遠距狙鉤');
     else tags.push('拉人連招');
   } else {
-    if (s.count >= 4) tags.push(`${s.count}連散彈`);
+    if (s.fxStyle === 'ora_fists') tags.push(`直線${s.count * 2}連拳`);
+    else if (s.fxStyle === 'nail_gun') tags.push('3釘延遲爆');
+    else if (s.fxStyle === 'heavy_sniper') tags.push('遠距1.38x狙');
+    else if (s.fxStyle === 'bone_buckshot') tags.push('貼臉重擊退');
+    else if (s.count >= 4) tags.push(`${s.count}連散彈`);
     else if (s.count >= 2) tags.push(`${s.count}連彈幕`);
     else if (s.damage >= 55) tags.push('高傷狙擊砲');
     else tags.push('精準彈道');
@@ -1172,7 +1278,8 @@ export function describeSkillTags(rawSkill) {
   }
 
   if (ev.modifierDef && ev.modifierDef.id !== 'none') {
-    tags.unshift(ev.modifierDef.label);
+    if (s.fxStyle === 'hero_cape' || s.fxStyle === 'thunder_aura' || s.fxStyle === 'shadow_clone') tags.push(ev.modifierDef.label);
+    else tags.unshift(ev.modifierDef.label);
   }
 
   return tags.slice(0, 3);

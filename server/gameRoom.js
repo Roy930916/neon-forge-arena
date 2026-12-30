@@ -13,6 +13,15 @@ import {
 import { WORLD_H, WORLD_W, getMapConfig } from '../src/maps.js';
 import { sanitizeAvatar } from '../src/avatar.js';
 import { generateLegalRandomSkill } from '../src/bot.js';
+import {
+  addNailStack,
+  computePhaseTeleportTarget,
+  computeSniperLongshotMul,
+  createRiotWallEntity,
+  hasSuperArmor,
+  isInsideTableFlipCone,
+  pointToSegmentDist,
+} from '../src/skillSpecials.js';
 
 export { WORLD_W, WORLD_H };
 const TICK_RATE = 60;
@@ -193,6 +202,19 @@ export class GameRoom {
       markType: null,
       comboLockTimer: 0,
       slowTimer: 0,
+      rootTimer: 0,
+      nailData: null,
+      bassPulseTimer: 0,
+      thunderRamCds: new Map(),
+      stunTimer: 0,
+      dogBiteTimer: 0,
+      meleeComboStage: 0,
+      meleeComboTimer: 0,
+      meleeCharge: null,
+      chainsawSpin: null,
+      hakiStacks: 0,
+      activeMeleeWindow: null,
+      dashSegmentIdx: 0,
       alive: true,
       kills: 0,
       damageDealt: 0,
@@ -284,6 +306,11 @@ export class GameRoom {
       grenades: [],
       telegraphs: [],
       minions: [],
+      waterPuddles: [],
+      riotWalls: [],
+      decoys: [],
+      oilSlicks: [],
+      rollingBalls: [],
       zone: {
         x: WORLD_W / 2,
         y: WORLD_H / 2,
@@ -347,12 +374,347 @@ export class GameRoom {
   handleCast(playerId, msg) {
     if (!this.state || this.state.matchOver || this.state.introTimer > 0) return;
     const f = this.state.fighters.find((x) => x.id === playerId);
-    if (!f || !f.alive) return;
+    if (!f || !f.alive || (f.stunTimer || 0) > 0) return;
     const slot = Number(msg.slot);
     if (!Number.isInteger(slot) || slot < 0 || slot >= SKILL_SLOT_COUNT) return;
     const tx = clamp(Number(msg.tx) || f.x + Math.cos(f.angle) * 200, 0, WORLD_W);
     const ty = clamp(Number(msg.ty) || f.y + Math.sin(f.angle) * 200, 0, WORLD_H);
     this.tryCastSkill(f, slot, tx, ty);
+  }
+
+  handleMeleeHold(playerId, msg) {
+    if (!this.state || this.state.matchOver || this.state.introTimer > 0) return;
+    const f = this.state.fighters.find((x) => x.id === playerId);
+    if (!f || !f.alive || (f.stunTimer || 0) > 0) return;
+    const slot = Number(msg.slot);
+    if (!Number.isInteger(slot) || slot < 0 || slot >= SKILL_SLOT_COUNT) return;
+    const ev = f.skillEvals[slot];
+    if (!ev || ev.skill.type !== 'melee') {
+      this.handleCast(playerId, msg);
+      return;
+    }
+    if (f.cooldowns[slot] > 0 || f.segDelays[slot] > 0 || f.castLock > 0) return;
+    if (this.state.timeStops.some((tz) => tz.ownerId !== f.id && Math.hypot(f.x - tz.x, f.y - tz.y) <= tz.radius + f.radius)) return;
+    const tx = clamp(Number(msg.tx) || f.x + Math.cos(f.angle) * 200, 0, WORLD_W);
+    const ty = clamp(Number(msg.ty) || f.y + Math.sin(f.angle) * 200, 0, WORLD_H);
+    const angle = Math.atan2(ty - f.y, tx - f.x);
+    f.angle = angle;
+    f.spawnInvuln = 0;
+
+    if (ev.skill.fxStyle === 'chainsaw') {
+      f.chainsawSpin = { slot, ev, elapsed: 0, tickAccum: 0.14, heat: 0 };
+      this.pendingEvents.push({ kind: 'chainsaw_rev', x: Math.round(f.x), y: Math.round(f.y) });
+    } else {
+      f.meleeCharge = { slot, ev, angle, time: 0, chimePlayed: false };
+    }
+  }
+
+  handleMeleeRelease(playerId, msg) {
+    if (!this.state || this.state.matchOver || this.state.introTimer > 0) return;
+    const f = this.state.fighters.find((x) => x.id === playerId);
+    if (!f || !f.alive) return;
+    const slot = Number(msg.slot);
+    if (!Number.isInteger(slot) || slot < 0 || slot >= SKILL_SLOT_COUNT) return;
+    const tx = clamp(Number(msg.tx) || f.x + Math.cos(f.angle) * 200, 0, WORLD_W);
+    const ty = clamp(Number(msg.ty) || f.y + Math.sin(f.angle) * 200, 0, WORLD_H);
+    const angle = Math.atan2(ty - f.y, tx - f.x);
+    this.releaseMeleeHoldServer(f, slot, angle);
+  }
+
+  consumeMeleeCooldownServer(f, slot, ev, isHeavy = false) {
+    const cdMul = this.roomOptions.urfMode ? 0.5 : 1.18;
+    const fullCd = (ev.skill.cooldown + ev.windupSec) * cdMul;
+    f.charges[slot] = Math.max(0, f.charges[slot] - 1);
+    f.segDelays[slot] = 0.15;
+    if (isHeavy || f.charges[slot] <= 0) {
+      f.charges[slot] = 0;
+      f.comboTimers[slot] = 0;
+      f.cooldowns[slot] = fullCd;
+      f.maxCooldowns[slot] = fullCd;
+    } else {
+      f.comboTimers[slot] = 2.6;
+    }
+  }
+
+  releaseMeleeHoldServer(f, slot, angle) {
+    if (f.chainsawSpin && f.chainsawSpin.slot === slot) {
+      const sp = f.chainsawSpin;
+      f.chainsawSpin = null;
+      this.consumeMeleeCooldownServer(f, slot, sp.ev, true);
+      return true;
+    }
+    if (f.meleeCharge && f.meleeCharge.slot === slot) {
+      const ch = f.meleeCharge;
+      f.meleeCharge = null;
+      const isCharged = ch.time >= 0.25;
+      const chargeRatio = isCharged ? clamp((ch.time - 0.25) / 0.4, 0, 1) : 0;
+      this.executeMeleeStrikeServer(f, slot, ch.ev, angle, { isCharged, chargeRatio });
+      return true;
+    }
+    return false;
+  }
+
+  executeChainsawTickServer(f, slot, ev, angle, heat) {
+    const st = this.state;
+    const s = ev.skill;
+    const r = Math.round(ev.physics.meleeRadius * (1.06 + heat * 0.12));
+    this.pendingEvents.push({
+      kind: 'melee_slash',
+      ownerId: f.id,
+      x: Math.round(f.x),
+      y: Math.round(f.y),
+      angle,
+      radius: r,
+      arc: Math.PI * 2,
+      meleeShape: 'cone',
+      color: s.color,
+      chroma: s.chroma || '',
+      fxStyle: 'chainsaw',
+      whirlwind: true,
+      flipDir: 1,
+      heat: Math.round(heat * 100) / 100,
+      heavy: 0.45,
+    });
+    const tickDmg = Math.max(7, Math.round(s.damage * (0.34 + heat * 0.12)));
+    this.resolveMeleeAreaServer(f, slot, ev, angle, r, Math.PI * 2, 'cone', true, tickDmg, Math.round(ev.physics.knockback * 0.35), {
+      comboStage: 1,
+      isCharged: false,
+      isPipe: false,
+      hakiBurst: false,
+      skipSweetspot: true,
+    });
+  }
+
+  executeMeleeStrikeServer(fighter, slot, ev, angle, opts = {}) {
+    const st = this.state;
+    const s = ev.skill;
+    const fx = s.fxStyle || '';
+    const isCharged = Boolean(opts.isCharged);
+    const chargeRatio = opts.chargeRatio || 0;
+    const isWhirl = s.modifier === 'whirlwind';
+    const shape = s.meleeShape || 'cone';
+
+    const maxStage = Math.max(2, Math.min(3, s.dashSegments || 2));
+    fighter.meleeComboStage = ((fighter.meleeComboStage || 0) % maxStage) + 1;
+    fighter.meleeComboTimer = 1.8;
+    const stage = fighter.meleeComboStage;
+
+    const hakiBurst = fx === 'santoryu' && (fighter.hakiStacks || 0) >= 3;
+    if (hakiBurst) fighter.hakiStacks = 0;
+
+    const stageRadiusMul = stage === 2 ? 1.12 : stage === 3 ? 1.18 : 1.0;
+    const chargeRadiusMul = isCharged ? 1.2 : 1.0;
+    const hakiRadiusMul = hakiBurst ? 1.25 : 1.0;
+    const r = Math.round(ev.physics.meleeRadius * (isWhirl ? 1.12 : 1) * stageRadiusMul * chargeRadiusMul * hakiRadiusMul);
+    const arc = isWhirl ? Math.PI * 2 : Math.min(Math.PI * 1.65, ev.physics.meleeArc * (stage === 2 ? 1.16 : 1) * (isCharged ? 1.12 : 1));
+
+    const stageDmgMul = stage === 3 ? 1.3 : 1.0;
+    const chargeDmgMul = isCharged ? 1.45 : 1.0;
+    const hakiDmgMul = hakiBurst ? 1.35 : 1.0;
+    const totalDamage = Math.round(s.damage * stageDmgMul * chargeDmgMul * hakiDmgMul);
+    const totalKb = Math.round(ev.physics.knockback * (isCharged ? 1.55 : stage === 3 ? 1.3 : 1.0));
+
+    // Forward step-in lunge
+    const lungeDist = hakiBurst ? 115 : isCharged ? 78 : fx === 'water_breath' ? 52 : isWhirl ? 20 : 38;
+    const steps = 6;
+    const stepD = lungeDist / steps;
+    for (let k = 0; k < steps; k++) {
+      const nx = clamp(fighter.x + Math.cos(angle) * stepD, fighter.radius + 12, WORLD_W - fighter.radius - 12);
+      const ny = clamp(fighter.y + Math.sin(angle) * stepD, fighter.radius + 12, WORLD_H - fighter.radius - 12);
+      if (this.collidesAnyObstacle(nx, ny, fighter.radius)) break;
+      fighter.x = nx;
+      fighter.y = ny;
+    }
+
+    fighter.meleeFlip = stage % 2 === 0 ? -1 : 1;
+    fighter.activeMeleeWindow = { x: fighter.x, y: fighter.y, angle, radius: r, life: 0.18 };
+
+    if (fx === 'water_breath' && (stage >= 3 || isCharged)) {
+      st.waterPuddles.push({
+        ownerId: fighter.id,
+        x: Math.round(fighter.x + Math.cos(angle) * (r * 0.55)),
+        y: Math.round(fighter.y + Math.sin(angle) * (r * 0.55)),
+        radius: 38,
+        life: 3.0,
+        maxLife: 3.0,
+      });
+    }
+
+    this.pendingEvents.push({
+      kind: 'melee_slash',
+      ownerId: fighter.id,
+      x: Math.round(fighter.x),
+      y: Math.round(fighter.y),
+      angle,
+      radius: r,
+      arc,
+      meleeShape: shape,
+      color: s.color,
+      chroma: s.chroma || '',
+      fxStyle: fx,
+      whirlwind: isWhirl,
+      flipDir: fighter.meleeFlip,
+      comboStage: stage,
+      charged: isCharged,
+      hakiBurst,
+      heavy: clamp(totalDamage / 95, 0.25, 1),
+    });
+
+    if (hakiBurst) {
+      this.pendingEvents.push({ kind: 'float_pop', x: Math.round(fighter.x), y: Math.round(fighter.y - 46), text: '煉獄鬼斬!!', color: '#B8FF00', size: 16 });
+    } else if (isCharged) {
+      this.pendingEvents.push({ kind: 'float_pop', x: Math.round(fighter.x), y: Math.round(fighter.y - 44), text: '蓄力重劈!!', color: '#FFE600', size: 15 });
+    }
+
+    this.resolveMeleeAreaServer(fighter, slot, ev, angle, r, arc, shape, isWhirl, totalDamage, totalKb, {
+      comboStage: stage,
+      isCharged,
+      isPipe: fx === 'street_pipe',
+      hakiBurst,
+      skipSweetspot: false,
+    });
+
+    if (s.modifier === 'swordWave') {
+      const waveMul = isCharged ? 1.35 + chargeRatio * 0.2 : 1.0;
+      const waveSpd = ev.physics.meleeWaveSpeed * (isCharged ? 1.2 : 1.0) * (this.roomOptions.urfMode ? 1.35 : 1);
+      st.projectiles.push({
+        id: this.nextEntityId++,
+        ownerId: fighter.id,
+        owner: fighter,
+        x: fighter.x + Math.cos(angle) * (fighter.radius + 10),
+        y: fighter.y + Math.sin(angle) * (fighter.radius + 10),
+        vx: Math.cos(angle) * waveSpd,
+        vy: Math.sin(angle) * waveSpd,
+        angle,
+        radius: Math.max(16, Math.round(r * 0.24 * waveMul)),
+        damage: Math.max(12, Math.round(totalDamage * 0.55)),
+        knockback: Math.round(totalKb * 0.5),
+        color: s.color,
+        chroma: s.chroma || '',
+        visualModel: 'blade',
+        customPolygon: null,
+        modifier: 'pierce',
+        fxStyle: fx || 'sword_wave',
+        isSwordWave: true,
+        pierceWalls: fx === 'zangetsu' && isCharged,
+        bouncesLeft: 0,
+        hitIds: new Set(),
+        sourceType: 'projectile',
+        life: (ev.physics.meleeWaveRange * waveMul) / waveSpd,
+      });
+    }
+
+    if (slot != null) this.consumeMeleeCooldownServer(fighter, slot, ev, isCharged);
+  }
+
+  resolveMeleeAreaServer(fighter, slot, ev, angle, r, arc, shape, isWhirl, damage, knockback, meta) {
+    const st = this.state;
+    const s = ev.skill;
+    const fx = s.fxStyle || '';
+    const inCone = (tx, ty, tr) => isInsideMeleeShape(fighter.x, fighter.y, angle, r, arc, shape, isWhirl, tx, ty, tr);
+
+    // 1. Just-Parry Bullet Chop (-40% CD + 8% Ult Energy + Santoryu Haki!)
+    let choppedAny = false;
+    for (let pi = st.projectiles.length - 1; pi >= 0; pi--) {
+      const pr = st.projectiles[pi];
+      if (pr.ownerId === fighter.id) continue;
+      if (inCone(pr.x, pr.y, pr.radius + 8)) {
+        choppedAny = true;
+        if (s.modifier === 'deflect') {
+          pr.ownerId = fighter.id;
+          pr.owner = fighter;
+          pr.vx = -pr.vx * 1.4;
+          pr.vy = -pr.vy * 1.4;
+          pr.angle = Math.atan2(pr.vy, pr.vx);
+          pr.color = '#00D4FF';
+          pr.life = Math.max(pr.life, 0.9);
+          pr.hitIds?.clear();
+          this.pendingEvents.push({ kind: 'melee_deflect', x: Math.round(pr.x), y: Math.round(pr.y), reflected: true, justParry: true });
+        } else {
+          this.pendingEvents.push({ kind: 'melee_deflect', x: Math.round(pr.x), y: Math.round(pr.y), reflected: false, justParry: true });
+          st.projectiles.splice(pi, 1);
+        }
+      }
+    }
+    if (choppedAny) {
+      fighter.ultEnergy = Math.min(100, (fighter.ultEnergy || 0) + 8);
+      if (slot != null && fighter.cooldowns[slot] > 0) fighter.cooldowns[slot] *= 0.6;
+      this.pendingEvents.push({ kind: 'float_pop', x: Math.round(fighter.x), y: Math.round(fighter.y - 40), text: '見切 -40%CD +8%大招', color: '#00D4FF', size: 12 });
+      if (fx === 'santoryu' && (fighter.hakiStacks || 0) < 3) {
+        fighter.hakiStacks = (fighter.hakiStacks || 0) + 1;
+        if (fighter.hakiStacks === 3) {
+          this.pendingEvents.push({ kind: 'haki_ready', x: Math.round(fighter.x), y: Math.round(fighter.y - 44) });
+        }
+      }
+    }
+
+    // 2. Fighters (Melee CLASH!! + Sweetspot Tip Crit + Stage 2 Pull-In + Pipe Anti-Shield & BONK Stun)
+    for (const target of st.fighters) {
+      if (!target.alive || target.id === fighter.id) continue;
+      if (!inCone(target.x, target.y, target.radius)) continue;
+
+      // Melee-vs-Melee CLASH!!
+      if (target.activeMeleeWindow && target.activeMeleeWindow.life > 0) {
+        target.activeMeleeWindow = null;
+        fighter.activeMeleeWindow = null;
+        const clashA = Math.atan2(target.y - fighter.y, target.x - fighter.x);
+        const cx = Math.round((fighter.x + target.x) * 0.5);
+        const cy = Math.round((fighter.y + target.y) * 0.5);
+        fighter.kbVx -= Math.cos(clashA) * 230;
+        fighter.kbVy -= Math.sin(clashA) * 230;
+        target.kbVx += Math.cos(clashA) * 230;
+        target.kbVy += Math.sin(clashA) * 230;
+        this.pendingEvents.push({ kind: 'melee_clash', x: cx, y: cy });
+        continue;
+      }
+
+      let finalDmg = damage;
+      let isSweetCrit = false;
+      if (!meta.skipSweetspot) {
+        const d = Math.hypot(target.x - fighter.x, target.y - fighter.y);
+        if (shape === 'circle' || shape === 'square') {
+          if (d >= r * 0.72) { finalDmg = Math.round(finalDmg * 1.3); isSweetCrit = true; }
+        } else {
+          if (d >= r * 0.68) { finalDmg = Math.round(finalDmg * 1.3); isSweetCrit = true; }
+          else if (d <= r * 0.42) { finalDmg = Math.round(finalDmg * 0.85); }
+        }
+      }
+
+      const hitA = Math.atan2(target.y - fighter.y, target.x - fighter.x);
+      let appliedKb = knockback;
+      let kbDir = hitA;
+      if (meta.comboStage === 2 && !meta.isCharged && !isWhirl) {
+        // Stage 2 Wide Pull-In toward attacker!
+        appliedKb = Math.round(knockback * 0.55);
+        kbDir = hitA + Math.PI;
+      }
+
+      const antiShieldMul = meta.isPipe ? 1.8 : meta.isCharged ? 1.5 : 1.0;
+      this.applyDamageToFighter(fighter, target, finalDmg, appliedKb, kbDir, s.color, 'dash', { antiShieldMul, isCrit: isSweetCrit });
+
+      if (isSweetCrit) {
+        this.pendingEvents.push({ kind: 'float_pop', x: Math.round(target.x), y: Math.round(target.y - 38), text: 'SWEET!! 1.3x', color: '#FFE600', size: 14 });
+      }
+      if (meta.isPipe && (meta.comboStage === 2 || meta.isCharged)) {
+        target.stunTimer = Math.max(target.stunTimer || 0, 0.35);
+        this.pendingEvents.push({ kind: 'pipe_bonk', x: Math.round(target.x), y: Math.round(target.y - 36) });
+      }
+      if (fx === 'santoryu' && !meta.hakiBurst && (fighter.hakiStacks || 0) < 3) {
+        fighter.hakiStacks = (fighter.hakiStacks || 0) + 1;
+        if (fighter.hakiStacks === 3) {
+          this.pendingEvents.push({ kind: 'haki_ready', x: Math.round(fighter.x), y: Math.round(fighter.y - 44) });
+        }
+      }
+    }
+
+    for (const m of st.minions) {
+      if (m.ownerId === fighter.id || m.hp <= 0) continue;
+      if (inCone(m.x, m.y, m.radius)) this.damageMinion(m, damage, s.color);
+    }
+    for (const b of st.barrels) {
+      if (!b.alive) continue;
+      if (inCone(b.x, b.y, b.radius)) this.damageBarrel(b, damage, fighter);
+    }
   }
 
   handleCastUlt(playerId, msg) {
@@ -448,6 +810,103 @@ export class GameRoom {
     }
 
     if (s.type === 'aoe') {
+      const st = this.state;
+      if (s.fxStyle === 'table_flip') {
+        const waveRange = Math.max(195, Math.min(310, Math.round(ev.physics.aoeRange * 0.62)));
+        this.pendingEvents.push({ kind: 'table_flip_wave', sx: Math.round(fighter.x), sy: Math.round(fighter.y), angle, range: waveRange, color: s.color });
+        for (let pi = st.projectiles.length - 1; pi >= 0; pi--) {
+          if (st.projectiles[pi].ownerId !== fighter.id && isInsideTableFlipCone(fighter.x, fighter.y, angle, waveRange, st.projectiles[pi].x, st.projectiles[pi].y, st.projectiles[pi].radius + 14)) {
+            st.projectiles.splice(pi, 1);
+          }
+        }
+        for (let gi = st.grenades.length - 1; gi >= 0; gi--) {
+          const gr = st.grenades[gi];
+          if (gr.ownerId === fighter.id) continue;
+          const gp = clamp(1 - gr.timer / Math.max(0.01, gr.duration), 0, 1);
+          const gx = gr.sx + (gr.tx - gr.sx) * gp;
+          const gy = gr.sy + (gr.ty - gr.sy) * gp;
+          if (isInsideTableFlipCone(fighter.x, fighter.y, angle, waveRange, gx, gy, 26)) st.grenades.splice(gi, 1);
+        }
+        for (const target of st.fighters) {
+          if (!target.alive || target.id === fighter.id) continue;
+          if (isInsideTableFlipCone(fighter.x, fighter.y, angle, waveRange, target.x, target.y, target.radius)) {
+            this.applyDamageToFighter(fighter, target, s.damage, Math.max(230, ev.physics.knockback * 1.25), Math.atan2(target.y - fighter.y, target.x - fighter.x), s.color, 'aoe');
+          }
+        }
+        for (const m of st.minions) {
+          if (m.ownerId !== fighter.id && m.hp > 0 && isInsideTableFlipCone(fighter.x, fighter.y, angle, waveRange, m.x, m.y, m.radius)) {
+            this.damageMinion(m, Math.round(s.damage * 1.6), s.color);
+          }
+        }
+        for (const b of st.barrels) {
+          if (b.alive && isInsideTableFlipCone(fighter.x, fighter.y, angle, waveRange, b.x, b.y, b.radius)) {
+            this.damageBarrel(b, s.damage * 1.5, fighter);
+          }
+        }
+        const fxX = clamp(fighter.x + Math.cos(angle) * (waveRange * 0.56), 44, WORLD_W - 44);
+        const fxY = clamp(fighter.y + Math.sin(angle) * (waveRange * 0.56), 44, WORLD_H - 44);
+        if (s.modifier === 'cluster') {
+          for (let c = 0; c < 3; c++) {
+            const ca = angle + (c - 1) * 0.45;
+            st.grenades.push({
+              id: this.nextEntityId++, ownerId: fighter.id, owner: fighter, sx: fxX, sy: fxY,
+              tx: clamp(fxX + Math.cos(ca) * 86, 40, WORLD_W - 40),
+              ty: clamp(fxY + Math.sin(ca) * 86, 40, WORLD_H - 40),
+              radius: Math.max(38, Math.round(ev.physics.aoeRadius * 0.56)),
+              damage: Math.max(12, Math.round(s.damage * 0.36)),
+              knockback: 65, timer: 0.48, duration: 0.48,
+              color: '#FFE600', visualModel: 'grenade', customPolygon: null,
+              modifier: 'none', fxStyle: '', isClusterChild: true,
+            });
+          }
+        } else if (s.modifier === 'burnZone') {
+          st.hazardZones.push({
+            ownerId: fighter.id, owner: fighter, x: fxX, y: fxY,
+            radius: Math.max(58, Math.round(ev.physics.aoeRadius * 0.96)),
+            dps: Math.max(14, Math.round(s.damage * 0.34)), fxStyle: '',
+            tickAccum: 0, life: 3.2, maxLife: 3.2,
+          });
+        } else if (s.modifier === 'vortex') {
+          st.vortexZones.push({ ownerId: fighter.id, x: fxX, y: fxY, radius: Math.max(92, Math.round(ev.physics.aoeRadius * 1.15)), life: 2.4, maxLife: 2.4 });
+          this.pendingEvents.push({ kind: 'vortex', x: Math.round(fxX), y: Math.round(fxY) });
+        }
+        return true;
+      }
+      if (s.fxStyle === 'wrecking_ball') {
+        const cnt = Math.max(1, s.count || 1);
+        const spread = cnt > 1 ? Math.min(0.85, 0.22 * (cnt - 1)) : 0;
+        const rollDist = clamp(ev.physics.aoeRange * 0.72, 185, 290);
+        const ballR = Math.max(18, Math.min(28, Math.round(ev.physics.aoeRadius * 0.28)));
+        for (let i = 0; i < cnt; i++) {
+          const a = angle + (cnt === 1 ? 0 : -spread / 2 + (spread * i) / (cnt - 1));
+          const spd = 390;
+          st.rollingBalls.push({
+            id: this.nextEntityId++,
+            ownerId: fighter.id,
+            owner: fighter,
+            x: fighter.x + Math.cos(a) * (fighter.radius + ballR * 0.6),
+            y: fighter.y + Math.sin(a) * (fighter.radius + ballR * 0.6),
+            vx: Math.cos(a) * spd,
+            vy: Math.sin(a) * spd,
+            angle: a,
+            radius: ballR,
+            blastRadius: Math.max(54, Math.round(ev.physics.aoeRadius * 0.72)),
+            damage: s.damage,
+            knockback: Math.max(175, ev.physics.knockback),
+            color: s.color,
+            chroma: s.chroma || '',
+            modifier: s.modifier || 'none',
+            isClusterChild: false,
+            life: rollDist / spd,
+            maxLife: rollDist / spd,
+            spin: 0,
+            hitIds: new Set(),
+          });
+        }
+        this.pendingEvents.push({ kind: 'grenade_throw', x: fighter.x, y: fighter.y });
+        return true;
+      }
+
       const dist = Math.hypot(tx - fighter.x, ty - fighter.y);
       const d = clamp(dist, 24, ev.physics.aoeRange);
       const baseX = clamp(fighter.x + Math.cos(angle) * d, 40, WORLD_W - 40);
@@ -559,6 +1018,24 @@ export class GameRoom {
         }
         return;
       }
+      if (s.fxStyle === 'ora_fists') {
+        const totalFists = Math.max(2, s.count * 2);
+        const perDmg = Math.max(4, Math.round((s.damage * s.count) / totalFists));
+        if (!st.oraBarrages) st.oraBarrages = [];
+        st.oraBarrages.push({
+          fighter,
+          ev,
+          skill: s,
+          total: totalFists,
+          fired: 0,
+          timer: 0,
+          interval: 0.036,
+          perDmg,
+          spdMul,
+        });
+        this.pendingEvents.push({ kind: 'float_pop', x: Math.round(fighter.x), y: Math.round(fighter.y - 36), text: 'ORA ORA ORA!!', color: '#9B4DFF', size: 15 });
+        return;
+      }
       const spread = s.count > 1 ? Math.min(0.7, 0.14 * (s.count - 1)) : 0;
       for (let i = 0; i < s.count; i++) {
         const off = s.count === 1 ? 0 : -spread / 2 + (spread * i) / (s.count - 1);
@@ -568,6 +1045,8 @@ export class GameRoom {
           id: this.nextEntityId++,
           ownerId: fighter.id,
           owner: fighter,
+          sx: fighter.x,
+          sy: fighter.y,
           x: fighter.x + Math.cos(a) * (fighter.radius + 6),
           y: fighter.y + Math.sin(a) * (fighter.radius + 6),
           vx: Math.cos(a) * pSpd,
@@ -616,21 +1095,76 @@ export class GameRoom {
           isClusterChild: true,
         });
       }
-      const steps = 14;
-      const stepDist = ev.physics.dashDist / steps;
       let ex = sx;
       let ey = sy;
-      for (let k = 1; k <= steps; k++) {
-        const nx = clamp(ex + Math.cos(angle) * stepDist, fighter.radius + 12, WORLD_W - fighter.radius - 12);
-        const ny = clamp(ey + Math.sin(angle) * stepDist, fighter.radius + 12, WORLD_H - fighter.radius - 12);
-        if (this.collidesAnyObstacle(nx, ny, fighter.radius)) break;
-        ex = nx;
-        ey = ny;
+      if (s.fxStyle === 'instant_tp') {
+        const tpPos = computePhaseTeleportTarget(
+          sx,
+          sy,
+          angle,
+          ev.physics.dashDist,
+          fighter.radius,
+          WORLD_W,
+          WORLD_H,
+          (px, py, pr) => this.collidesAnyObstacle(px, py, pr),
+        );
+        ex = tpPos.x;
+        ey = tpPos.y;
+      } else {
+        const steps = 14;
+        const stepDist = ev.physics.dashDist / steps;
+        for (let k = 1; k <= steps; k++) {
+          const nx = clamp(ex + Math.cos(angle) * stepDist, fighter.radius + 12, WORLD_W - fighter.radius - 12);
+          const ny = clamp(ey + Math.sin(angle) * stepDist, fighter.radius + 12, WORLD_H - fighter.radius - 12);
+          if (this.collidesAnyObstacle(nx, ny, fighter.radius)) break;
+          ex = nx;
+          ey = ny;
+        }
       }
       fighter.x = ex;
       fighter.y = ey;
       if (!s.hasDamage) fighter.dodgeInvuln = Math.max(fighter.dodgeInvuln, 0.18);
-      this.pendingEvents.push({ kind: 'dash', fxStyle: s.fxStyle || '', sx, sy, ex, ey, angle, width: s.hasDamage ? ev.physics.dashWidth : 10, color: s.color, pure: !s.hasDamage });
+      fighter.dashSegmentIdx = ((fighter.dashSegmentIdx || 0) % Math.max(1, s.dashSegments || 1)) + 1;
+      if (s.fxStyle === 'skate_slide') {
+        st.decoys.push({
+          id: this.nextEntityId++,
+          ownerId: fighter.id,
+          x: sx,
+          y: sy,
+          angle,
+          radius: fighter.radius,
+          color: s.color,
+          chroma: s.chroma || '',
+          life: 1.4,
+          maxLife: 1.4,
+        });
+      }
+      if (s.fxStyle === 'street_drift' && fighter.dashSegmentIdx >= 4) {
+        st.oilSlicks.push({ ownerId: fighter.id, x: ex, y: ey, radius: 74, life: 3.2, maxLife: 3.2 });
+        for (const t of st.fighters) {
+          if (!t.alive || t.id === fighter.id) continue;
+          if (Math.hypot(t.x - ex, t.y - ey) <= 95 + t.radius && !hasSuperArmor(t)) {
+            const ka = Math.atan2(t.y - ey, t.x - ex);
+            t.kbVx += Math.cos(ka) * 195;
+            t.kbVy += Math.sin(ka) * 195;
+          }
+        }
+      }
+      this.pendingEvents.push({
+        kind: 'dash',
+        ownerId: fighter.id,
+        fxStyle: s.fxStyle || '',
+        sx: Math.round(sx),
+        sy: Math.round(sy),
+        ex: Math.round(ex),
+        ey: Math.round(ey),
+        angle,
+        width: s.hasDamage ? ev.physics.dashWidth : 10,
+        color: s.color,
+        chroma: s.chroma || '',
+        pure: !s.hasDamage,
+        dashSegment: fighter.dashSegmentIdx,
+      });
 
       if (s.hasDamage) {
         const vx = ex - sx;
@@ -676,10 +1210,27 @@ export class GameRoom {
         }
       }
     } else if (s.type === 'shield') {
+      if (s.fxStyle === 'riot_wall') {
+        const wall = createRiotWallEntity(this.nextEntityId++, fighter.id, fighter.x, fighter.y, angle, ev.physics.shieldAmount, ev.physics.shieldDuration, s.color, s.chroma || '');
+        st.riotWalls = st.riotWalls.filter((w) => w.ownerId !== fighter.id);
+        st.riotWalls.push(wall);
+        fighter.shieldHp = Math.max(fighter.shieldHp, Math.round(ev.physics.shieldAmount * 0.4));
+        fighter.shieldTimer = Math.max(fighter.shieldTimer, ev.physics.shieldDuration * 0.75);
+        fighter.shieldModifier = s.modifier || 'none';
+        fighter.shieldFxStyle = 'riot_wall';
+        this.pendingEvents.push({ kind: 'wall_deploy', x: Math.round(wall.x), y: Math.round(wall.y) });
+        if (s.modifier === 'timeStop') {
+          st.timeStops.push({ ownerId: fighter.id, x: fighter.x, y: fighter.y, radius: Math.max(165, ev.physics.shieldPulseRadius * 1.65), life: 1.4, maxLife: 1.4 });
+          this.pendingEvents.push({ kind: 'timestop', x: Math.round(fighter.x), y: Math.round(fighter.y) });
+        }
+        return;
+      }
       fighter.shieldHp = ev.physics.shieldAmount;
       fighter.shieldTimer = ev.physics.shieldDuration;
       fighter.shieldModifier = s.modifier || 'none';
       fighter.shieldFxStyle = s.fxStyle || '';
+      if (s.fxStyle === 'boombox_barrier') fighter.bassPulseTimer = 0.65;
+      if (s.fxStyle === 'thunder_aura') fighter.thunderRamCds = new Map();
       const r = ev.physics.shieldPulseRadius;
       this.pendingEvents.push({ kind: 'ring', x: fighter.x, y: fighter.y, r, color: s.color, sound: 'shield' });
       if (s.modifier === 'timeStop') {
@@ -691,7 +1242,7 @@ export class GameRoom {
         if (Math.hypot(target.x - fighter.x, target.y - fighter.y) <= r + target.radius) {
           const kbA = Math.atan2(target.y - fighter.y, target.x - fighter.x);
           if (s.hasDamage) this.applyDamageToFighter(fighter, target, s.damage, ev.physics.knockback, kbA, s.color, 'shield');
-          else {
+          else if (!hasSuperArmor(target)) {
             const kbEff = ev.physics.knockback * (1 - target.knockbackResist);
             target.kbVx += Math.cos(kbA) * kbEff;
             target.kbVy += Math.sin(kbA) * kbEff;
@@ -701,114 +1252,71 @@ export class GameRoom {
     } else if (s.type === 'summon') {
       const count = ev.physics.summonCount;
       const cap = ev.physics.maxActiveMinions;
+      const isShadowClone = s.fxStyle === 'shadow_clone';
+      if (isShadowClone) {
+        this.pendingEvents.push({ kind: 'smoke_puff', x: Math.round(fighter.x), y: Math.round(fighter.y) });
+      }
+      const randRingOff = Math.random() * Math.PI * 2;
       for (let i = 0; i < count; i++) {
         const owned = st.minions.filter((m) => m.ownerId === fighter.id && m.hp > 0);
         if (owned.length >= cap) {
           const idx = st.minions.indexOf(owned[0]);
           if (idx >= 0) st.minions.splice(idx, 1);
         }
-        const a = angle + (i - (count - 1) / 2) * 0.65;
-        const mx = clamp(fighter.x + Math.cos(a) * (fighter.radius + 26), 24, WORLD_W - 24);
-        const my = clamp(fighter.y + Math.sin(a) * (fighter.radius + 26), 24, WORLD_H - 24);
-        if (s.fxStyle === 'shadow_clone') {
+        const a = isShadowClone
+          ? randRingOff + (Math.PI * 2 * i) / Math.max(1, count)
+          : angle + (i - (count - 1) / 2) * 0.65;
+        const spawnR = isShadowClone ? fighter.radius + 34 : fighter.radius + 26;
+        const mx = clamp(fighter.x + Math.cos(a) * spawnR, 28, WORLD_W - 28);
+        const my = clamp(fighter.y + Math.sin(a) * spawnR, 28, WORLD_H - 28);
+        if (isShadowClone) {
           this.pendingEvents.push({ kind: 'smoke_puff', x: Math.round(mx), y: Math.round(my) });
         }
         st.minions.push({
           id: this.nextEntityId++,
           ownerId: fighter.id,
           owner: fighter,
+          ownerName: fighter.name,
           x: mx,
           y: my,
-          angle,
-          radius: ev.physics.minionRadius,
+          angle: a,
+          radius: isShadowClone ? STANDARD_FIGHTER_STATS.hitboxRadius : ev.physics.minionRadius,
           hp: ev.physics.minionHp,
           maxHp: ev.physics.minionHp,
           damage: ev.physics.minionDamage,
-          speed: s.modifier === 'kamikaze' ? ev.physics.minionSpeed * 1.48 : ev.physics.minionSpeed,
+          speed: isShadowClone ? Math.max(255, ev.physics.minionSpeed * 1.15) : s.modifier === 'kamikaze' ? ev.physics.minionSpeed * 1.48 : ev.physics.minionSpeed,
           fireCd: 0.35 + i * 0.15,
           fireInterval: ev.physics.minionFireInterval,
           range: ev.physics.minionRange,
           life: ev.physics.minionDuration,
+          maxLife: ev.physics.minionDuration,
           color: s.color,
+          chroma: s.chroma || '',
           visualModel: s.visualModel,
           customPolygon: s.customPolygon,
           modifier: s.modifier || 'none',
           fxStyle: s.fxStyle || '',
+          packIdx: i,
+          cloneStrafeDir: i % 2 === 0 ? 1 : -1,
+          cloneMoveAngle: a,
+          cloneMoveTimer: 0.15 + i * 0.08,
+          cloneBurst: 0,
+          walkPhase: Math.random() * 6,
+          dogState: 'chase',
+          dogTimer: 0,
+          biteCd: 0,
+          frenzied: false,
+          cwAngle: angle,
+          overdrive: 0,
+          overheating: false,
+          ramCd: 0,
           punchAnim: 0,
           flash: 0,
         });
       }
       this.pendingEvents.push({ kind: 'ring', x: fighter.x, y: fighter.y, r: 44, color: s.color, sound: 'summon' });
     } else if (s.type === 'melee') {
-      const isWhirl = s.modifier === 'whirlwind';
-      const r = Math.round(ev.physics.meleeRadius * (isWhirl ? 1.12 : 1));
-      const arc = isWhirl ? Math.PI * 2 : ev.physics.meleeArc;
-      const shape = s.meleeShape || 'cone';
-      fighter.meleeFlip = -(fighter.meleeFlip || 1);
-      this.pendingEvents.push({ kind: 'melee_slash', x: Math.round(fighter.x), y: Math.round(fighter.y), angle, radius: r, arc, meleeShape: shape, color: s.color, fxStyle: s.fxStyle || '', whirlwind: isWhirl, flipDir: fighter.meleeFlip, heavy: clamp(s.damage / 90, 0.2, 1) });
-
-      const inCone = (tx, ty, tr) => isInsideMeleeShape(fighter.x, fighter.y, angle, r, arc, shape, isWhirl, tx, ty, tr);
-
-      for (let pi = st.projectiles.length - 1; pi >= 0; pi--) {
-        const pr = st.projectiles[pi];
-        if (pr.ownerId === fighter.id) continue;
-        if (inCone(pr.x, pr.y, pr.radius + 8)) {
-          if (s.modifier === 'deflect') {
-            pr.ownerId = fighter.id;
-            pr.owner = fighter;
-            pr.vx = -pr.vx * 1.4;
-            pr.vy = -pr.vy * 1.4;
-            pr.angle = Math.atan2(pr.vy, pr.vx);
-            pr.color = '#00D4FF';
-            pr.life = Math.max(pr.life, 0.9);
-            pr.hitIds?.clear();
-            this.pendingEvents.push({ kind: 'melee_deflect', x: Math.round(pr.x), y: Math.round(pr.y), reflected: true });
-          } else {
-            this.pendingEvents.push({ kind: 'melee_deflect', x: Math.round(pr.x), y: Math.round(pr.y), reflected: false });
-            st.projectiles.splice(pi, 1);
-          }
-        }
-      }
-      for (const target of st.fighters) {
-        if (!target.alive || target.id === fighter.id) continue;
-        if (inCone(target.x, target.y, target.radius)) {
-          this.applyDamageToFighter(fighter, target, s.damage, ev.physics.knockback, Math.atan2(target.y - fighter.y, target.x - fighter.x), s.color, 'dash');
-        }
-      }
-      for (const m of st.minions) {
-        if (m.ownerId === fighter.id || m.hp <= 0) continue;
-        if (inCone(m.x, m.y, m.radius)) this.damageMinion(m, s.damage, s.color);
-      }
-      for (const b of st.barrels) {
-        if (!b.alive) continue;
-        if (inCone(b.x, b.y, b.radius)) this.damageBarrel(b, s.damage, fighter);
-      }
-      if (s.modifier === 'swordWave') {
-        const waveSpd = ev.physics.meleeWaveSpeed * (this.roomOptions.urfMode ? 1.35 : 1);
-        st.projectiles.push({
-          id: this.nextEntityId++,
-          ownerId: fighter.id,
-          owner: fighter,
-          x: fighter.x + Math.cos(angle) * (fighter.radius + 10),
-          y: fighter.y + Math.sin(angle) * (fighter.radius + 10),
-          vx: Math.cos(angle) * waveSpd,
-          vy: Math.sin(angle) * waveSpd,
-          angle,
-          radius: Math.max(16, Math.round(r * 0.24)),
-          damage: Math.max(10, Math.round(s.damage * 0.55)),
-          knockback: Math.round(ev.physics.knockback * 0.5),
-          color: s.color,
-          visualModel: 'blade',
-          customPolygon: null,
-          modifier: 'pierce',
-          fxStyle: s.fxStyle || 'sword_wave',
-          isSwordWave: true,
-          bouncesLeft: 0,
-          hitIds: new Set(),
-          sourceType: 'projectile',
-          life: ev.physics.meleeWaveRange / waveSpd,
-        });
-      }
+      this.executeMeleeStrikeServer(fighter, null, ev, angle, { isCharged: false, chargeRatio: 0 });
     } else if (s.type === 'tether') {
       const tSpd = ev.physics.tetherSpeed * (this.roomOptions.urfMode ? 1.25 : 1);
       this.pendingEvents.push({ kind: 'chain_fire', x: Math.round(fighter.x), y: Math.round(fighter.y) });
@@ -869,7 +1377,7 @@ export class GameRoom {
     }
   }
 
-  applyDamageToFighter(attacker, target, amount, knockback, angle, color, sourceType = null) {
+  applyDamageToFighter(attacker, target, amount, knockback, angle, color, sourceType = null, opts = {}) {
     if (!target.alive) return;
     if ((target.spawnInvuln || 0) > 0) {
       this.pendingEvents.push({ kind: 'spawn_invuln', x: target.x, y: target.y });
@@ -895,23 +1403,32 @@ export class GameRoom {
     target.flash = 0.1;
     let remainingDmg = totalAmount;
     if (target.shieldHp > 0 && attacker) {
-      const absorbed = Math.min(target.shieldHp, remainingDmg);
+      const antiMul = opts.antiShieldMul || 1.0;
+      const shieldHit = totalAmount * antiMul;
+      const absorbed = Math.min(target.shieldHp, shieldHit);
       target.shieldHp -= absorbed;
-      remainingDmg -= absorbed;
+      remainingDmg = Math.max(0, totalAmount - absorbed / antiMul);
+      if (target.shieldHp <= 0 && antiMul > 1.2) {
+        this.pendingEvents.push({ kind: 'float_pop', x: Math.round(target.x), y: Math.round(target.y - 42), text: '破盾!!', color: '#FF1E6E', size: 15 });
+      }
     }
     target.hp -= remainingDmg;
 
-    const kbEff = knockback * (1 - target.knockbackResist);
-    target.kbVx += Math.cos(angle) * kbEff;
-    target.kbVy += Math.sin(angle) * kbEff;
+    if (!hasSuperArmor(target)) {
+      const kbEff = knockback * (1 - target.knockbackResist);
+      target.kbVx += Math.cos(angle) * kbEff;
+      target.kbVy += Math.sin(angle) * kbEff;
+    }
     if (attacker) attacker.damageDealt += totalAmount;
 
     this.pendingEvents.push({
       kind: 'hit',
+      attackerId: attacker ? attacker.id : null,
       x: target.x,
       y: target.y,
       amount: remainingDmg,
       absorbed: remainingDmg <= 0,
+      isCrit: Boolean(opts.isCrit),
       color,
     });
 
@@ -1097,19 +1614,137 @@ export class GameRoom {
       f.markTimer = Math.max(0, f.markTimer - DT);
       f.comboLockTimer = Math.max(0, f.comboLockTimer - DT);
       f.slowTimer = Math.max(0, f.slowTimer - DT);
+      f.rootTimer = Math.max(0, (f.rootTimer || 0) - DT);
+      f.stunTimer = Math.max(0, (f.stunTimer || 0) - DT);
+      if (hasSuperArmor(f)) {
+        f.slowTimer = 0;
+        f.rootTimer = 0;
+        f.stunTimer = 0;
+      }
+      if (f.nailData && f.nailData.stacks > 0) {
+        f.nailData.timer -= DT;
+        if (f.nailData.timer <= 0) {
+          const nd = f.nailData;
+          const nailDmg = nd.perDmg * nd.stacks;
+          const nailCnt = nd.stacks;
+          f.nailData = null;
+          this.pendingEvents.push({ kind: 'nail_boom', x: Math.round(f.x), y: Math.round(f.y), r: 44 + nailCnt * 10, color: nd.color || '#FF6B00', triple: false });
+          this.applyDamageToFighter(nd.attacker, f, nailDmg, 85, 0, nd.color || '#FF6B00', 'projectile');
+        }
+      }
+      if (f.shieldHp > 0 && f.shieldFxStyle === 'boombox_barrier') {
+        f.bassPulseTimer = (f.bassPulseTimer || 0.65) - DT;
+        if (f.bassPulseTimer <= 0) {
+          f.bassPulseTimer = 0.65;
+          const pulseR = 128;
+          this.pendingEvents.push({ kind: 'bass_pulse', x: Math.round(f.x), y: Math.round(f.y), r: pulseR, color: '#00D4FF' });
+          for (const t of st.fighters) {
+            if (!t.alive || t.id === f.id) continue;
+            if (Math.hypot(t.x - f.x, t.y - f.y) <= pulseR + t.radius && !hasSuperArmor(t)) {
+              const ka = Math.atan2(t.y - f.y, t.x - f.x);
+              t.kbVx += Math.cos(ka) * 215;
+              t.kbVy += Math.sin(ka) * 215;
+            }
+          }
+          for (const gr of st.grenades) {
+            if (gr.ownerId === f.id) continue;
+            const gp = clamp(1 - gr.timer / Math.max(0.01, gr.duration), 0, 1);
+            const gx = gr.sx + (gr.tx - gr.sx) * gp;
+            const gy = gr.sy + (gr.ty - gr.sy) * gp;
+            if (Math.hypot(gx - f.x, gy - f.y) <= pulseR + 28) {
+              const ba = Math.atan2(gy - f.y, gx - f.x);
+              gr.sx = gx; gr.sy = gy;
+              gr.tx = clamp(gx + Math.cos(ba) * 190, 40, WORLD_W - 40);
+              gr.ty = clamp(gy + Math.sin(ba) * 190, 40, WORLD_H - 40);
+              gr.timer = Math.max(gr.timer, 0.38);
+              gr.duration = Math.max(gr.duration, 0.38);
+              this.pendingEvents.push({ kind: 'float_pop', x: Math.round(gx), y: Math.round(gy - 22), text: '音波彈雷!!', color: '#00D4FF', size: 13 });
+            }
+          }
+        }
+      }
+      if (f.shieldHp > 0 && f.shieldFxStyle === 'thunder_aura') {
+        if (!f.thunderRamCds) f.thunderRamCds = new Map();
+        for (const [k, v] of f.thunderRamCds.entries()) {
+          if (v - DT <= 0) f.thunderRamCds.delete(k);
+          else f.thunderRamCds.set(k, v - DT);
+        }
+        for (const t of st.fighters) {
+          if (!t.alive || t.id === f.id || f.thunderRamCds.has(t.id)) continue;
+          if (Math.hypot(t.x - f.x, t.y - f.y) <= f.radius + t.radius + 18) {
+            f.thunderRamCds.set(t.id, 0.58);
+            if (!hasSuperArmor(t)) t.stunTimer = Math.max(t.stunTimer || 0, 0.26);
+            this.pendingEvents.push({ kind: 'zap_shock', x: Math.round(t.x), y: Math.round(t.y) });
+            this.applyDamageToFighter(f, t, 15, 130, Math.atan2(t.y - f.y, t.x - f.x), '#FFE600', 'shield');
+          }
+        }
+      }
+      f.dogBiteTimer = Math.max(0, (f.dogBiteTimer || 0) - DT);
+      if ((f.meleeComboTimer || 0) > 0) {
+        f.meleeComboTimer = Math.max(0, f.meleeComboTimer - DT);
+        if (f.meleeComboTimer <= 0) f.meleeComboStage = 0;
+      }
+      if (f.activeMeleeWindow) {
+        f.activeMeleeWindow.life -= DT;
+        if (f.activeMeleeWindow.life <= 0) f.activeMeleeWindow = null;
+      }
+      if (f.meleeCharge) {
+        f.meleeCharge.angle = f.angle;
+        f.meleeCharge.time += DT;
+        if (f.meleeCharge.time >= 0.25 && !f.meleeCharge.chimePlayed) {
+          f.meleeCharge.chimePlayed = true;
+          this.pendingEvents.push({ kind: 'melee_charge_ready', ownerId: f.id, x: Math.round(f.x), y: Math.round(f.y) });
+        }
+        if (f.meleeCharge.time >= 0.9) {
+          this.releaseMeleeHoldServer(f, f.meleeCharge.slot, f.angle);
+        }
+      }
+      if (f.chainsawSpin) {
+        const sp = f.chainsawSpin;
+        sp.elapsed += DT;
+        sp.heat = clamp(sp.elapsed / 1.5, 0, 1);
+        sp.tickAccum += DT;
+        if (sp.tickAccum >= 0.16) {
+          sp.tickAccum = 0;
+          this.executeChainsawTickServer(f, sp.slot, sp.ev, f.angle, sp.heat);
+        }
+        if (sp.elapsed >= 1.5) {
+          this.releaseMeleeHoldServer(f, sp.slot, f.angle);
+        }
+      }
 
+      const inEnemyPuddle = !hasSuperArmor(f) && st.waterPuddles.some((wp) => wp.ownerId !== f.id && Math.hypot(f.x - wp.x, f.y - wp.y) <= wp.radius + f.radius * 0.6);
+      const inEnemyOil = !hasSuperArmor(f) && st.oilSlicks.some((os) => os.ownerId !== f.id && Math.hypot(f.x - os.x, f.y - os.y) <= os.radius + f.radius * 0.5);
       let speedMul = f.castLock > 0 ? 0.45 : 1.0;
+      if (f.meleeCharge) speedMul *= 0.55;
+      if (f.chainsawSpin) speedMul *= 0.82;
       if (f.shieldTimer > 0 && f.shieldModifier === 'speedBoost') speedMul *= 1.35;
       if (f.awakenTimer > 0) speedMul *= 1.32;
       if (f.slowTimer > 0) speedMul *= 0.7;
-      f.vx = f.inputX * f.moveSpeed * speedMul + f.kbVx;
-      f.vy = f.inputY * f.moveSpeed * speedMul + f.kbVy;
+      if (inEnemyPuddle) speedMul *= 0.62;
+      if (inEnemyOil) speedMul *= 0.6;
+      const moveX = (f.stunTimer > 0 || f.rootTimer > 0) ? 0 : f.inputX;
+      const moveY = (f.stunTimer > 0 || f.rootTimer > 0) ? 0 : f.inputY;
+      f.vx = moveX * f.moveSpeed * speedMul + f.kbVx;
+      f.vy = moveY * f.moveSpeed * speedMul + f.kbVy;
 
       f.x = clamp(f.x + f.vx * DT, f.radius + 14, WORLD_W - f.radius - 14);
       f.y = clamp(f.y + f.vy * DT, f.radius + 14, WORLD_H - f.radius - 14);
       f.kbVx *= Math.pow(0.015, DT);
       f.kbVy *= Math.pow(0.015, DT);
       this.resolveObstacleCollision(f);
+      for (const rw of st.riotWalls) {
+        if (rw.ownerId === f.id || rw.hp <= 0) continue;
+        const hit = pointToSegmentDist(f.x, f.y, rw.x1, rw.y1, rw.x2, rw.y2);
+        const minDist = f.radius + rw.thickness * 0.5;
+        if (hit.dist < minDist) {
+          const dx = f.x - hit.cx;
+          const dy = f.y - hit.cy;
+          const d = Math.hypot(dx, dy) || 1;
+          f.x = clamp(hit.cx + (dx / d) * minDist, f.radius + 14, WORLD_W - f.radius - 14);
+          f.y = clamp(hit.cy + (dy / d) * minDist, f.radius + 14, WORLD_H - f.radius - 14);
+        }
+      }
 
       if (!st.koth?.enabled && Math.hypot(f.x - st.zone.x, f.y - st.zone.y) > st.zone.radius) {
         f.zoneTickAccum += DT;
@@ -1121,6 +1756,52 @@ export class GameRoom {
     }
 
     // Fighter separation
+    if (st.oraBarrages?.length) {
+      for (let bi = st.oraBarrages.length - 1; bi >= 0; bi--) {
+        const b = st.oraBarrages[bi];
+        const f = b.fighter;
+        if (!f || !f.alive) { st.oraBarrages.splice(bi, 1); continue; }
+        b.timer -= DT;
+        while (b.timer <= 0 && b.fired < b.total) {
+          b.timer += b.interval;
+          const idx = b.fired++;
+          const liveA = f.angle;
+          const side = idx % 2 === 0 ? -1 : 1;
+          const lat = side * (7 + (idx % 3) * 4.5);
+          const perpX = -Math.sin(liveA) * lat;
+          const perpY = Math.cos(liveA) * lat;
+          const a = liveA + (Math.random() - 0.5) * 0.045;
+          const pSpd = b.ev.physics.projSpeed * 1.16 * (b.spdMul || 1);
+          st.projectiles.push({
+            id: this.nextEntityId++,
+            ownerId: f.id,
+            owner: f,
+            x: f.x + Math.cos(liveA) * (f.radius + 4) + perpX,
+            y: f.y + Math.sin(liveA) * (f.radius + 4) + perpY,
+            vx: Math.cos(a) * pSpd,
+            vy: Math.sin(a) * pSpd,
+            angle: a,
+            fistSide: side,
+            radius: Math.max(8, Math.round(b.ev.physics.projRadius * 0.94)),
+            damage: b.perDmg,
+            knockback: Math.round(b.ev.physics.knockback * 0.42),
+            color: b.skill.color,
+            chroma: b.skill.chroma || '',
+            visualModel: b.skill.visualModel,
+            customPolygon: b.skill.customPolygon,
+            modifier: b.skill.modifier || 'none',
+            fxStyle: 'ora_fists',
+            sourceType: 'projectile',
+            bouncesLeft: b.skill.modifier === 'ricochet' ? 2 : 0,
+            hitIds: new Set(),
+            life: (b.ev.physics.projRange * 1.05) / pSpd,
+          });
+          if (idx % 2 === 0) this.pendingEvents.push({ kind: 'ora_punch', step: idx });
+        }
+        if (b.fired >= b.total) st.oraBarrages.splice(bi, 1);
+      }
+    }
+
     for (let i = 0; i < st.fighters.length; i++) {
       const a = st.fighters[i];
       if (!a.alive) continue;
@@ -1210,6 +1891,29 @@ export class GameRoom {
     for (let i = st.grenades.length - 1; i >= 0; i--) {
       const g = st.grenades[i];
       g.timer -= DT;
+      const gProg = clamp(1 - g.timer / Math.max(0.001, g.duration), 0, 1);
+      if (g.fxStyle === 'spray_can' && !g.bounced && gProg >= 0.58) {
+        g.bounced = true;
+        const bx = g.sx + (g.tx - g.sx) * 0.58;
+        const by = g.sy + (g.ty - g.sy) * 0.58;
+        const bounceR = Math.round(g.radius * 0.65);
+        const bounceDmg = Math.max(8, Math.round(g.damage * 0.48));
+        this.pendingEvents.push({ kind: 'ring', x: Math.round(bx), y: Math.round(by), r: bounceR, color: g.color, sound: 'grenade_boom' });
+        this.pendingEvents.push({ kind: 'float_pop', x: Math.round(bx), y: Math.round(by - 24), text: 'BOUNCE!', color: '#FFE600', size: 13 });
+        for (const target of st.fighters) {
+          if (!target.alive || target.id === g.ownerId) continue;
+          if (Math.hypot(target.x - bx, target.y - by) <= bounceR + target.radius) {
+            if (!hasSuperArmor(target)) target.slowTimer = Math.max(target.slowTimer || 0, 0.9);
+            this.applyDamageToFighter(g.owner, target, bounceDmg, Math.round(g.knockback * 0.5), Math.atan2(target.y - by, target.x - bx), g.color, 'aoe');
+          }
+        }
+        for (const m of st.minions) {
+          if (m.ownerId !== g.ownerId && m.hp > 0 && Math.hypot(m.x - bx, m.y - by) <= bounceR + m.radius) this.damageMinion(m, bounceDmg, g.color);
+        }
+        for (const b of st.barrels) {
+          if (b.alive && Math.hypot(b.x - bx, b.y - by) <= bounceR + b.radius) this.damageBarrel(b, bounceDmg, g.owner);
+        }
+      }
       if (g.timer <= 0) {
         this.pendingEvents.push({ kind: 'ring', fxStyle: g.fxStyle || '', x: g.tx, y: g.ty, r: g.radius, color: g.color, sound: 'grenade_boom' });
         for (const target of st.fighters) {
@@ -1259,6 +1963,107 @@ export class GameRoom {
           this.pendingEvents.push({ kind: 'vortex', x: Math.round(g.tx), y: Math.round(g.ty) });
         }
         st.grenades.splice(i, 1);
+      }
+    }
+
+    // Riot Walls, Decoys, Oil Slicks & Rolling Wrecking Balls
+    for (let i = st.riotWalls.length - 1; i >= 0; i--) {
+      const rw = st.riotWalls[i];
+      rw.life -= DT;
+      rw.flash = Math.max(0, (rw.flash || 0) - DT);
+      if (rw.life <= 0 || rw.hp <= 0) st.riotWalls.splice(i, 1);
+    }
+    for (let i = st.decoys.length - 1; i >= 0; i--) {
+      st.decoys[i].life -= DT;
+      if (st.decoys[i].life <= 0) st.decoys.splice(i, 1);
+    }
+    for (let i = st.oilSlicks.length - 1; i >= 0; i--) {
+      st.oilSlicks[i].life -= DT;
+      if (st.oilSlicks[i].life <= 0) st.oilSlicks.splice(i, 1);
+    }
+    for (let i = st.rollingBalls.length - 1; i >= 0; i--) {
+      const rb = st.rollingBalls[i];
+      rb.x += rb.vx * DT;
+      rb.y += rb.vy * DT;
+      rb.life -= DT;
+      rb.spin = (rb.spin || 0) + DT * 11;
+      const explode = rb.life <= 0 || rb.x < rb.radius + 12 || rb.x > WORLD_W - rb.radius - 12 || rb.y < rb.radius + 12 || rb.y > WORLD_H - rb.radius - 12 || this.collidesAnyObstacle(rb.x, rb.y, rb.radius * 0.85);
+      for (const b of st.barrels) {
+        if (b.alive && Math.hypot(rb.x - b.x, rb.y - b.y) <= rb.radius + b.radius) this.detonateBarrel(b, rb.owner);
+      }
+      for (const target of st.fighters) {
+        if (!target.alive || target.id === rb.ownerId || rb.hitIds.has(target.id)) continue;
+        if (Math.hypot(rb.x - target.x, rb.y - target.y) <= rb.radius + target.radius) {
+          rb.hitIds.add(target.id);
+          this.applyDamageToFighter(rb.owner, target, rb.damage, rb.knockback, rb.angle, rb.color, 'aoe');
+          this.pendingEvents.push({ kind: 'float_pop', x: Math.round(target.x), y: Math.round(target.y - 34), text: '碾壓!!', color: '#FF6B00', size: 15 });
+        }
+      }
+      for (const m of st.minions) {
+        if (m.ownerId !== rb.ownerId && m.hp > 0 && Math.hypot(rb.x - m.x, rb.y - m.y) <= rb.radius + m.radius) this.damageMinion(m, rb.damage, rb.color);
+      }
+      if (explode) {
+        this.pendingEvents.push({ kind: 'ring', x: Math.round(rb.x), y: Math.round(rb.y), r: rb.blastRadius, color: rb.color, sound: 'grenade_boom' });
+        for (const target of st.fighters) {
+          if (!target.alive || target.id === rb.ownerId || rb.hitIds.has(target.id)) continue;
+          if (Math.hypot(rb.x - target.x, rb.y - target.y) <= rb.blastRadius + target.radius) {
+            this.applyDamageToFighter(rb.owner, target, Math.round(rb.damage * 0.85), rb.knockback, Math.atan2(target.y - rb.y, target.x - rb.x), rb.color, 'aoe');
+          }
+        }
+        const safeX = clamp(rb.x - Math.cos(rb.angle || 0) * 14, 40, WORLD_W - 40);
+        const safeY = clamp(rb.y - Math.sin(rb.angle || 0) * 14, 40, WORLD_H - 40);
+        if (rb.modifier === 'cluster' && !rb.isClusterChild) {
+          for (let c = 0; c < 3; c++) {
+            const ca = (rb.angle || 0) + (Math.PI * 2 * c) / 3 + 0.35;
+            const cSpd = 340;
+            st.rollingBalls.push({
+              id: this.nextEntityId++,
+              ownerId: rb.ownerId,
+              owner: rb.owner,
+              x: safeX + Math.cos(ca) * 10,
+              y: safeY + Math.sin(ca) * 10,
+              vx: Math.cos(ca) * cSpd,
+              vy: Math.sin(ca) * cSpd,
+              angle: ca,
+              radius: 12,
+              blastRadius: Math.max(36, Math.round(rb.blastRadius * 0.56)),
+              damage: Math.max(10, Math.round(rb.damage * 0.44)),
+              knockback: Math.round(rb.knockback * 0.6),
+              color: '#FFE600',
+              chroma: rb.chroma || '',
+              modifier: 'none',
+              isClusterChild: true,
+              life: 0.34,
+              maxLife: 0.34,
+              spin: 0,
+              hitIds: new Set(),
+            });
+          }
+        } else if (rb.modifier === 'burnZone') {
+          st.hazardZones.push({
+            ownerId: rb.ownerId,
+            owner: rb.owner,
+            x: safeX,
+            y: safeY,
+            radius: Math.max(54, Math.round(rb.blastRadius * 0.96)),
+            dps: Math.max(12, Math.round(rb.damage * 0.38)),
+            fxStyle: '',
+            tickAccum: 0,
+            life: 3.2,
+            maxLife: 3.2,
+          });
+        } else if (rb.modifier === 'vortex') {
+          st.vortexZones.push({
+            ownerId: rb.ownerId,
+            x: safeX,
+            y: safeY,
+            radius: Math.max(88, Math.round(rb.blastRadius * 1.25)),
+            life: 2.4,
+            maxLife: 2.4,
+          });
+          this.pendingEvents.push({ kind: 'vortex', x: Math.round(safeX), y: Math.round(safeY) });
+        }
+        st.rollingBalls.splice(i, 1);
       }
     }
 
@@ -1464,12 +2269,25 @@ export class GameRoom {
       }
     }
 
-    // Minions
+    // Water Breath slow puddles
+    for (let i = st.waterPuddles.length - 1; i >= 0; i--) {
+      st.waterPuddles[i].life -= DT;
+      if (st.waterPuddles[i].life <= 0) st.waterPuddles.splice(i, 1);
+    }
+
+    // Minions (including overhauled Mad Dogs Pack Ambush & Clockwork Bot Pinball Overdrive!)
     for (let i = st.minions.length - 1; i >= 0; i--) {
       const m = st.minions[i];
       m.life -= DT;
       m.flash = Math.max(0, m.flash - DT);
-      if (m.hp <= 0 || m.life <= 0 || !m.owner.alive) { st.minions.splice(i, 1); continue; }
+      if (m.hp <= 0 || m.life <= 0 || !m.owner.alive) {
+        if (m.owner.alive) {
+          if (m.fxStyle === 'clockwork_bot') this.detonateClockworkServer(m);
+          else if (m.fxStyle === 'shadow_clone') this.detonateShadowCloneServer(m);
+        }
+        st.minions.splice(i, 1);
+        continue;
+      }
       if (st.timeStops.some((tz) => tz.ownerId !== m.ownerId && Math.hypot(m.x - tz.x, m.y - tz.y) <= tz.radius + m.radius)) {
         continue;
       }
@@ -1501,6 +2319,7 @@ export class GameRoom {
             damage: m.damage,
             knockback: 46,
             color: m.color,
+            chroma: m.chroma || '',
             visualModel: 'orb',
             customPolygon: null,
             fxStyle: m.fxStyle === 'stand_spirit' ? 'stand_fist' : '',
@@ -1520,6 +2339,180 @@ export class GameRoom {
         const d = Math.hypot(f.x - m.x, f.y - m.y);
         if (d < bestD) { bestD = d; nearest = f; }
       }
+
+      // Bespoke 0: 影分身爆破 — 1:1 Player Shadow Clones moving chaotically like real players!
+      if (m.fxStyle === 'shadow_clone') {
+        m.walkPhase = (m.walkPhase || 0) + DT * 1.15;
+        m.cloneBurst = Math.max(0, (m.cloneBurst || 0) - DT);
+        m.cloneMoveTimer = (m.cloneMoveTimer || 0) - DT;
+        const toTarget = nearest ? Math.atan2(nearest.y - m.y, nearest.x - m.x) : (m.angle || 0);
+        const distToTarget = nearest ? Math.hypot(nearest.x - m.x, nearest.y - m.y) : 999;
+        if (m.cloneMoveTimer <= 0 || m.cloneMoveAngle == null) {
+          m.cloneMoveTimer = 0.24 + Math.random() * 0.34;
+          const roll = Math.random();
+          const side = m.cloneStrafeDir || ((m.packIdx || 0) % 2 === 0 ? 1 : -1);
+          if (Math.random() < 0.45) m.cloneStrafeDir = -side;
+          if (roll < 0.36) {
+            m.cloneMode = 'strafe';
+            m.cloneMoveAngle = toTarget + side * (1.1 + Math.random() * 0.85);
+          } else if (roll < 0.62) {
+            m.cloneMode = 'feint';
+            m.cloneMoveAngle = Math.random() * Math.PI * 2;
+          } else if (roll < 0.84) {
+            m.cloneMode = 'rush';
+            m.cloneMoveAngle = toTarget + (Math.random() - 0.5) * 0.65;
+          } else {
+            m.cloneMode = 'hop';
+            m.cloneBurst = 0.18;
+            m.cloneMoveAngle = toTarget + side * (0.65 + Math.random() * 0.9);
+            this.pendingEvents.push({ kind: 'smoke_puff', x: Math.round(m.x), y: Math.round(m.y) });
+          }
+        }
+        const baseSpd = Math.max(252, m.speed * 1.05);
+        const spd = m.cloneBurst > 0 ? baseSpd * 1.58 : baseSpd;
+        const vx = Math.cos(m.cloneMoveAngle) * spd;
+        const vy = Math.sin(m.cloneMoveAngle) * spd;
+        const prevX = m.x;
+        const prevY = m.y;
+        let nx = m.x + vx * DT;
+        let ny = m.y + vy * DT;
+        let bx = false;
+        let by = false;
+        if (nx < m.radius + 14 || nx > WORLD_W - m.radius - 14) { bx = true; nx = clamp(nx, m.radius + 14, WORLD_W - m.radius - 14); }
+        if (ny < m.radius + 14 || ny > WORLD_H - m.radius - 14) { by = true; ny = clamp(ny, m.radius + 14, WORLD_H - m.radius - 14); }
+        if (this.collidesAnyObstacle(nx, prevY, m.radius)) { bx = true; nx = prevX; }
+        if (this.collidesAnyObstacle(prevX, ny, m.radius)) { by = true; ny = prevY; }
+        m.x = nx; m.y = ny;
+        this.resolveObstacleCollision(m);
+        if (bx || by) {
+          m.cloneMoveAngle = Math.atan2(by ? -vy : vy, bx ? -vx : vx) + (Math.random() - 0.5) * 0.5;
+          m.cloneMoveTimer = Math.min(m.cloneMoveTimer, 0.22);
+        }
+        m.angle = nearest && distToTarget < 420 && m.cloneMode !== 'feint' ? toTarget : m.cloneMoveAngle;
+        if (nearest && distToTarget <= m.radius + nearest.radius + 14) {
+          this.detonateShadowCloneServer(m);
+          st.minions.splice(i, 1);
+        }
+        continue;
+      }
+
+      // Bespoke 1: 街頭瘋狗隊 (Pack Ambush Flanking + Crouch '!' + Pounce Bite + Pack Frenzy)
+      if (m.fxStyle === 'mad_dogs') {
+        if (!nearest) continue;
+        m.biteCd = Math.max(0, (m.biteCd || 0) - DT);
+        const dx = nearest.x - m.x;
+        const dy = nearest.y - m.y;
+        const dist = Math.hypot(dx, dy) || 1;
+        const toTarget = Math.atan2(dy, dx);
+        m.frenzied = (nearest.dogBiteTimer || 0) > 0;
+        const frenzyMul = m.frenzied ? 1.35 : 1.0;
+
+        if (m.dogState === 'chase') {
+          const packSlot = ((m.packIdx || 0) % 3) - 1;
+          const flankA = dist > 95 ? toTarget + packSlot * 0.68 : toTarget;
+          m.angle = toTarget;
+          const spd = m.speed * 1.18 * frenzyMul;
+          m.x = clamp(m.x + Math.cos(flankA) * spd * DT, m.radius + 8, WORLD_W - m.radius - 8);
+          m.y = clamp(m.y + Math.sin(flankA) * spd * DT, m.radius + 8, WORLD_H - m.radius - 8);
+          this.resolveObstacleCollision(m);
+          if (dist <= 118 && m.biteCd <= 0) {
+            m.dogState = 'crouch';
+            m.dogTimer = 0.18;
+            m.lungeAngle = toTarget;
+          }
+        } else if (m.dogState === 'crouch') {
+          m.dogTimer -= DT;
+          m.lungeAngle = toTarget;
+          m.angle = toTarget;
+          if (m.dogTimer <= 0) {
+            m.dogState = 'lunge';
+            m.dogTimer = 0.22;
+            m.lungeHit = false;
+            this.pendingEvents.push({ kind: 'dog_bark', x: Math.round(m.x), y: Math.round(m.y) });
+          }
+        } else if (m.dogState === 'lunge') {
+          m.dogTimer -= DT;
+          const leapSpd = 560 * frenzyMul;
+          m.angle = m.lungeAngle;
+          m.x = clamp(m.x + Math.cos(m.lungeAngle) * leapSpd * DT, m.radius + 8, WORLD_W - m.radius - 8);
+          m.y = clamp(m.y + Math.sin(m.lungeAngle) * leapSpd * DT, m.radius + 8, WORLD_H - m.radius - 8);
+          this.resolveObstacleCollision(m);
+          if (!m.lungeHit && Math.hypot(nearest.x - m.x, nearest.y - m.y) <= m.radius + nearest.radius + 10) {
+            m.lungeHit = true;
+            m.biteCd = 0.55;
+            nearest.dogBiteTimer = 1.6;
+            nearest.slowTimer = Math.max(nearest.slowTimer || 0, 1.4);
+            const biteDmg = Math.round(m.damage * (m.frenzied ? 1.5 : 1.35));
+            this.applyDamageToFighter(m.owner, nearest, biteDmg, 55, m.lungeAngle, m.color, 'summon');
+            this.pendingEvents.push({ kind: 'float_pop', x: Math.round(nearest.x), y: Math.round(nearest.y - 34), text: m.frenzied ? 'FRENZY CHOMP!' : 'CHOMP!', color: '#FF1E6E', size: 13 });
+            m.dogState = 'recover';
+            m.dogTimer = 0.36;
+          } else if (m.dogTimer <= 0) {
+            m.dogState = 'recover';
+            m.dogTimer = 0.32;
+          }
+        } else {
+          m.dogTimer -= DT;
+          const strafeDir = (m.packIdx || 0) % 2 === 0 ? 1 : -1;
+          const outA = toTarget + Math.PI * 0.65 * strafeDir;
+          const spd = m.speed * 0.9 * frenzyMul;
+          m.x = clamp(m.x + Math.cos(outA) * spd * DT, m.radius + 8, WORLD_W - m.radius - 8);
+          m.y = clamp(m.y + Math.sin(outA) * spd * DT, m.radius + 8, WORLD_H - m.radius - 8);
+          this.resolveObstacleCollision(m);
+          m.angle = toTarget;
+          if (m.dogTimer <= 0) m.dogState = 'chase';
+        }
+        continue;
+      }
+
+      // Bespoke 2: 暴走發條機 (Wind-Up Overdrive 2.15x + Pinball Wall-Ricochet Ram + Overheat Gear Detonation)
+      if (m.fxStyle === 'clockwork_bot') {
+        if (!m.maxLife) m.maxLife = Math.max(2.5, m.life || 5);
+        m.overdrive = clamp((m.maxLife - m.life) / Math.max(1, m.maxLife - 0.8), 0, 1);
+        m.overheating = m.life <= 0.85;
+        m.ramCd = Math.max(0, (m.ramCd || 0) - DT);
+        if (m.cwAngle == null) m.cwAngle = nearest ? Math.atan2(nearest.y - m.y, nearest.x - m.x) : (m.angle || 0);
+        if (nearest) {
+          const desired = Math.atan2(nearest.y - m.y, nearest.x - m.x);
+          let diff = desired - m.cwAngle;
+          while (diff > Math.PI) diff -= Math.PI * 2;
+          while (diff < -Math.PI) diff += Math.PI * 2;
+          m.cwAngle += clamp(diff, -1.65 * DT, 1.65 * DT);
+        }
+        const spd = m.speed * (0.95 + m.overdrive * 1.2);
+        const vx = Math.cos(m.cwAngle) * spd;
+        const vy = Math.sin(m.cwAngle) * spd;
+        m.angle = m.cwAngle;
+
+        const prevX = m.x;
+        const prevY = m.y;
+        let nx = m.x + vx * DT;
+        let ny = m.y + vy * DT;
+        let bouncedX = false;
+        let bouncedY = false;
+        if (nx < m.radius + 10 || nx > WORLD_W - m.radius - 10) { bouncedX = true; nx = clamp(nx, m.radius + 10, WORLD_W - m.radius - 10); }
+        if (ny < m.radius + 10 || ny > WORLD_H - m.radius - 10) { bouncedY = true; ny = clamp(ny, m.radius + 10, WORLD_H - m.radius - 10); }
+        if (this.collidesAnyObstacle(nx, prevY, m.radius)) { bouncedX = true; nx = prevX; }
+        if (this.collidesAnyObstacle(prevX, ny, m.radius)) { bouncedY = true; ny = prevY; }
+        m.x = nx;
+        m.y = ny;
+        this.resolveObstacleCollision(m);
+        if (bouncedX || bouncedY) {
+          m.cwAngle = Math.atan2(bouncedY ? -vy : vy, bouncedX ? -vx : vx);
+          this.pendingEvents.push({ kind: 'clockwork_bounce', x: Math.round(m.x), y: Math.round(m.y) });
+        }
+        if (nearest && m.ramCd <= 0 && Math.hypot(nearest.x - m.x, nearest.y - m.y) <= m.radius + nearest.radius + 6) {
+          m.ramCd = 0.48;
+          const hitA = Math.atan2(nearest.y - m.y, nearest.x - m.x);
+          const ramDmg = Math.round(m.damage * (1.05 + m.overdrive * 0.45));
+          this.applyDamageToFighter(m.owner, nearest, ramDmg, 115 + m.overdrive * 60, hitA, m.color, 'summon');
+          this.pendingEvents.push({ kind: 'clockwork_bounce', x: Math.round(m.x), y: Math.round(m.y) });
+          this.pendingEvents.push({ kind: 'float_pop', x: Math.round(nearest.x), y: Math.round(nearest.y - 36), text: m.overdrive > 0.65 ? 'OVERDRIVE BONK!' : 'BONK!', color: '#FFE600', size: 13 });
+          m.cwAngle = hitA + Math.PI + (Math.random() - 0.5) * 0.7;
+        }
+        continue;
+      }
+
       if (nearest) {
         const dx = nearest.x - m.x;
         const dy = nearest.y - m.y;
@@ -1611,7 +2604,7 @@ export class GameRoom {
 
       const hitX = pr.x < 12 || pr.x > WORLD_W - 12;
       const hitY = pr.y < 12 || pr.y > WORLD_H - 12;
-      const hitObs = this.collidesAnyObstacle(pr.x, pr.y, pr.radius * 0.8);
+      const hitObs = !pr.pierceWalls && this.collidesAnyObstacle(pr.x, pr.y, pr.radius * 0.8);
       if (hitX || hitY || hitObs) {
         if ((pr.bouncesLeft || 0) > 0) {
           pr.bouncesLeft -= 1;
@@ -1634,12 +2627,36 @@ export class GameRoom {
       if (pr.life <= 0) { st.projectiles.splice(i, 1); continue; }
 
       let destroyProj = false;
-      for (const b of st.barrels) {
-        if (!b.alive) continue;
-        if (Math.hypot(pr.x - b.x, pr.y - b.y) <= pr.radius + b.radius) {
-          this.damageBarrel(b, pr.damage, pr.owner);
-          destroyProj = pr.modifier !== 'pierce';
+      for (const rw of st.riotWalls) {
+        if (rw.ownerId === pr.ownerId || rw.hp <= 0) continue;
+        const hit = pointToSegmentDist(pr.x, pr.y, rw.x1, rw.y1, rw.x2, rw.y2);
+        if (hit.dist <= pr.radius + rw.thickness * 0.5) {
+          rw.hp -= pr.damage;
+          rw.flash = 0.1;
+          destroyProj = true;
           break;
+        }
+      }
+      if (!destroyProj) {
+        for (let di = st.decoys.length - 1; di >= 0; di--) {
+          const dc = st.decoys[di];
+          if (dc.ownerId === pr.ownerId) continue;
+          if (Math.hypot(pr.x - dc.x, pr.y - dc.y) <= pr.radius + dc.radius) {
+            this.pendingEvents.push({ kind: 'float_pop', x: Math.round(dc.x), y: Math.round(dc.y - 30), text: 'DECOY!', color: '#00D4FF', size: 13 });
+            st.decoys.splice(di, 1);
+            destroyProj = true;
+            break;
+          }
+        }
+      }
+      if (!destroyProj) {
+        for (const b of st.barrels) {
+          if (!b.alive) continue;
+          if (Math.hypot(pr.x - b.x, pr.y - b.y) <= pr.radius + b.radius) {
+            this.damageBarrel(b, pr.damage, pr.owner);
+            destroyProj = pr.modifier !== 'pierce';
+            break;
+          }
         }
       }
 
@@ -1659,7 +2676,31 @@ export class GameRoom {
               this.pendingEvents.push({ kind: 'parry', x: target.x, y: target.y });
               break;
             }
-            this.applyDamageToFighter(pr.owner, target, pr.damage, pr.knockback, Math.atan2(pr.vy, pr.vx), pr.color, pr.sourceType || 'projectile');
+            let hitDmg = pr.damage;
+            let hitKb = pr.knockback;
+            let antiShieldMul = 1.0;
+            const travelDist = Math.hypot(pr.x - (pr.sx ?? pr.x), pr.y - (pr.sy ?? pr.y));
+            if (pr.fxStyle === 'heavy_sniper') {
+              const ls = computeSniperLongshotMul(pr.sx, pr.sy, target.x, target.y);
+              hitDmg = Math.round(hitDmg * ls.mul);
+              antiShieldMul = 1.4;
+              if (ls.isLongshot) this.pendingEvents.push({ kind: 'float_pop', x: Math.round(target.x), y: Math.round(target.y - 42), text: `LONGSHOT ×${ls.mul.toFixed(2)}!`, color: '#FFE600', size: 14 });
+            } else if (pr.fxStyle === 'bone_buckshot' && travelDist <= 170) {
+              hitKb = Math.round(hitKb * 1.38);
+            }
+            this.applyDamageToFighter(pr.owner, target, hitDmg, hitKb, Math.atan2(pr.vy, pr.vx), pr.color, pr.sourceType || 'projectile', { antiShieldMul });
+            if (pr.fxStyle === 'nail_gun' && target.alive) {
+              const nailRes = addNailStack(target, pr.owner, pr.damage, pr.color);
+              if (nailRes.burst) {
+                this.pendingEvents.push({ kind: 'nail_boom', x: Math.round(target.x), y: Math.round(target.y), r: 72, color: '#FF6B00', triple: true });
+                for (const other of st.fighters) {
+                  if (!other.alive || other.id === pr.ownerId) continue;
+                  if (Math.hypot(other.x - target.x, other.y - target.y) <= 72 + other.radius) {
+                    this.applyDamageToFighter(pr.owner, other, nailRes.burstDmg, 130, Math.atan2(other.y - target.y, other.x - target.x), '#FF6B00', 'projectile');
+                  }
+                }
+              }
+            }
             if (pr.modifier === 'pierce') pr.hitIds?.add(target.id);
             else { destroyProj = true; break; }
           }
@@ -1688,7 +2729,8 @@ export class GameRoom {
       th.life -= DT;
       let done = false;
 
-      const hitWall = th.x < 16 || th.x > WORLD_W - 16 || th.y < 16 || th.y > WORLD_H - 16 || this.collidesAnyObstacle(th.x, th.y, th.radius * 0.55);
+      const hitEdge = th.x < 16 || th.x > WORLD_W - 16 || th.y < 16 || th.y > WORLD_H - 16;
+      const hitWall = hitEdge || (th.fxStyle !== 'shadow_bind' && this.collidesAnyObstacle(th.x, th.y, th.radius * 0.55));
       if (hitWall) {
         if (th.modifier === 'wallZip') {
           const zx = clamp(th.x - Math.cos(th.angle) * (th.owner.radius + 14), th.owner.radius + 18, WORLD_W - th.owner.radius - 18);
@@ -1698,7 +2740,7 @@ export class GameRoom {
           th.owner.x = zx;
           th.owner.y = zy;
           this.resolveObstacleCollision(th.owner);
-          this.pendingEvents.push({ kind: 'chain_latch', fxStyle: th.fxStyle || '', sx: ox, sy: oy, x: Math.round(zx), y: Math.round(zy), label: '💨 立體機動!!' });
+          this.pendingEvents.push({ kind: 'chain_latch', fxStyle: th.fxStyle || '', sx: ox, sy: oy, x: Math.round(zx), y: Math.round(zy), label: '立體機動!!' });
         }
         done = true;
       }
@@ -1706,7 +2748,15 @@ export class GameRoom {
         for (const b of st.barrels) {
           if (!b.alive) continue;
           if (Math.hypot(th.x - b.x, th.y - b.y) <= th.radius + b.radius) {
-            this.damageBarrel(b, th.damage * 1.4, th.owner);
+            if (th.fxStyle === 'scrap_hook' || !th.fxStyle) {
+              const ba = Math.atan2(th.owner.y - b.y, th.owner.x - b.x);
+              const pullD = Math.max(0, Math.hypot(th.owner.x - b.x, th.owner.y - b.y) - 72);
+              b.x = clamp(b.x + Math.cos(ba) * pullD, b.radius + 16, WORLD_W - b.radius - 16);
+              b.y = clamp(b.y + Math.sin(ba) * pullD, b.radius + 16, WORLD_H - b.radius - 16);
+              this.pendingEvents.push({ kind: 'float_pop', x: Math.round(b.x), y: Math.round(b.y - 26), text: '勾油桶!!', color: '#FFE600', size: 14 });
+            } else {
+              this.damageBarrel(b, th.damage * 1.4, th.owner);
+            }
             done = true;
             break;
           }
@@ -1718,13 +2768,18 @@ export class GameRoom {
           if (Math.hypot(th.x - target.x, th.y - target.y) <= th.radius + target.radius) {
             this.applyDamageToFighter(th.owner, target, th.damage, 45, th.angle, th.color, 'projectile');
             if (target.alive && (target.spawnInvuln || 0) <= 0 && target.dodgeInvuln <= 0) {
-              if (th.modifier === 'swap') {
+              if (hasSuperArmor(target)) {
+                this.pendingEvents.push({ kind: 'float_pop', x: Math.round(target.x), y: Math.round(target.y - 36), text: '霸體免疫!', color: '#FFE600', size: 13 });
+              } else if (th.modifier === 'swap') {
                 const ox = th.owner.x; const oy = th.owner.y;
                 th.owner.x = target.x; th.owner.y = target.y;
                 target.x = ox; target.y = oy;
                 this.resolveObstacleCollision(th.owner);
                 this.resolveObstacleCollision(target);
                 this.pendingEvents.push({ kind: 'swap_clap', sx: Math.round(ox), sy: Math.round(oy), ex: Math.round(th.owner.x), ey: Math.round(th.owner.y), color: th.color });
+              } else if (th.fxStyle === 'shadow_bind') {
+                target.rootTimer = Math.max(target.rootTimer || 0, 1.2);
+                this.pendingEvents.push({ kind: 'shadow_root', sx: Math.round(th.owner.x), sy: Math.round(th.owner.y), x: Math.round(target.x), y: Math.round(target.y) });
               } else {
                 const pdx = th.owner.x - target.x; const pdy = th.owner.y - target.y;
                 const pDist = Math.hypot(pdx, pdy) || 1;
@@ -1736,7 +2791,7 @@ export class GameRoom {
                   target.x = nx; target.y = ny;
                 }
                 target.slowTimer = Math.max(target.slowTimer, 0.4);
-                const latchLabel = th.fxStyle === 'shadow_bind' ? '🌑 影子模仿術!!' : th.fxStyle === 'kurapika_chain' ? '✝ 律法鎖鏈!!' : '⛓ HOOKED!!';
+                const latchLabel = th.fxStyle === 'kurapika_chain' ? '律法鎖鏈!!' : 'HOOKED!!';
                 this.pendingEvents.push({ kind: 'chain_latch', fxStyle: th.fxStyle || '', sx: Math.round(th.owner.x), sy: Math.round(th.owner.y), x: Math.round(target.x), y: Math.round(target.y), label: latchLabel });
                 if (th.modifier === 'soulBind') {
                   st.soulBinds.push({ owner: th.owner, target, sx: th.owner.x, sy: th.owner.y, tx: target.x, ty: target.y, maxDist: 205, color: th.color, fxStyle: th.fxStyle || '', life: th.bindDuration, maxLife: th.bindDuration });
@@ -1775,6 +2830,61 @@ export class GameRoom {
     if (this.tickCount % BROADCAST_EVERY === 0) this.broadcastSnapshot();
   }
 
+  detonateShadowCloneServer(m) {
+    const st = this.state;
+    const blastR = 72;
+    const blastDmg = Math.round(m.damage * 2.0);
+    this.pendingEvents.push({ kind: 'smoke_puff', x: Math.round(m.x), y: Math.round(m.y) });
+    this.pendingEvents.push({ kind: 'ring', ownerId: m.ownerId, x: Math.round(m.x), y: Math.round(m.y), r: blastR, color: m.color || '#FFE600', sound: 'grenade_boom' });
+    this.pendingEvents.push({ kind: 'float_pop', x: Math.round(m.x), y: Math.round(m.y - 34), text: 'POOF! 分身爆破!', color: '#FFE600', size: 13 });
+    for (const target of st.fighters) {
+      if (!target.alive || target.id === m.ownerId) continue;
+      if (Math.hypot(target.x - m.x, target.y - m.y) <= blastR + target.radius) {
+        this.applyDamageToFighter(m.owner, target, blastDmg, 135, Math.atan2(target.y - m.y, target.x - m.x), m.color || '#FFE600', 'summon');
+      }
+    }
+  }
+
+  detonateClockworkServer(m) {
+    const st = this.state;
+    const blastR = 68;
+    const blastDmg = Math.round(m.damage * 1.45);
+    this.pendingEvents.push({ kind: 'ring', ownerId: m.ownerId, x: Math.round(m.x), y: Math.round(m.y), r: blastR, color: m.color || '#FFE600', sound: 'grenade_boom' });
+    for (const target of st.fighters) {
+      if (!target.alive || target.id === m.ownerId) continue;
+      if (Math.hypot(target.x - m.x, target.y - m.y) <= blastR + target.radius) {
+        this.applyDamageToFighter(m.owner, target, blastDmg, 130, Math.atan2(target.y - m.y, target.x - m.x), m.color || '#FFE600', 'summon');
+      }
+    }
+    const baseA = (m.cwAngle || 0) + Math.PI / 4;
+    for (let g = 0; g < 4; g++) {
+      const a = baseA + (g * Math.PI) / 2;
+      st.projectiles.push({
+        id: this.nextEntityId++,
+        ownerId: m.ownerId,
+        owner: m.owner,
+        x: m.x + Math.cos(a) * 14,
+        y: m.y + Math.sin(a) * 14,
+        vx: Math.cos(a) * 440,
+        vy: Math.sin(a) * 440,
+        angle: a,
+        radius: 7,
+        damage: Math.max(8, Math.round(m.damage * 0.55)),
+        knockback: 45,
+        color: m.color || '#FFE600',
+        chroma: m.chroma || '',
+        visualModel: 'orb',
+        customPolygon: null,
+        fxStyle: 'clockwork_gear',
+        sourceType: 'summon',
+        modifier: 'none',
+        bouncesLeft: 1,
+        hitIds: new Set(),
+        life: 0.72,
+      });
+    }
+  }
+
   broadcastSnapshot() {
     const st = this.state;
     if (!st) return;
@@ -1797,6 +2907,11 @@ export class GameRoom {
       ultDomains: st.ultDomains.map((ud) => ({ x: Math.round(ud.x), y: Math.round(ud.y), radius: ud.radius, life: Math.round(ud.life * 100) / 100, maxLife: ud.maxLife })),
       ultMeteors: st.ultMeteors.map((um) => ({ tx: Math.round(um.tx), ty: Math.round(um.ty), radius: um.radius, timer: Math.round(um.timer * 100) / 100, duration: um.duration })),
       ultTelegraphs: st.ultTelegraphs.map((ut) => ({ ultType: ut.ultType, sx: Math.round(ut.sx), sy: Math.round(ut.sy), angle: Math.round(ut.angle * 100) / 100, width: ut.width, length: ut.length, coneHalfAngle: ut.coneHalfAngle || 0, coreRange: ut.coreRange || 0, timer: Math.round(ut.timer * 100) / 100, duration: ut.duration })),
+      waterPuddles: st.waterPuddles.map((wp) => ({ ownerId: wp.ownerId, x: wp.x, y: wp.y, radius: wp.radius, life: Math.round(wp.life * 100) / 100, maxLife: wp.maxLife })),
+      riotWalls: st.riotWalls.map((rw) => ({ ownerId: rw.ownerId, x: Math.round(rw.x), y: Math.round(rw.y), x1: Math.round(rw.x1), y1: Math.round(rw.y1), x2: Math.round(rw.x2), y2: Math.round(rw.y2), angle: Math.round(rw.angle * 100) / 100, thickness: rw.thickness, hp: Math.round(rw.hp), maxHp: rw.maxHp, color: rw.color, chroma: rw.chroma || '', flash: rw.flash || 0, life: Math.round(rw.life * 100) / 100, maxLife: rw.maxLife })),
+      decoys: st.decoys.map((dc) => ({ ownerId: dc.ownerId, x: Math.round(dc.x), y: Math.round(dc.y), angle: Math.round(dc.angle * 100) / 100, radius: dc.radius, color: dc.color, chroma: dc.chroma || '', life: Math.round(dc.life * 100) / 100, maxLife: dc.maxLife })),
+      oilSlicks: st.oilSlicks.map((os) => ({ ownerId: os.ownerId, x: Math.round(os.x), y: Math.round(os.y), radius: os.radius, life: Math.round(os.life * 100) / 100, maxLife: os.maxLife })),
+      rollingBalls: st.rollingBalls.map((rb) => ({ x: Math.round(rb.x), y: Math.round(rb.y), radius: rb.radius, color: rb.color, chroma: rb.chroma || '', spin: Math.round((rb.spin || 0) * 100) / 100 })),
       koth: st.koth ? { enabled: true, x: st.koth.x, y: st.koth.y, radius: st.koth.radius, holderId: st.koth.holderId, holderName: st.koth.holderName, holderColor: st.koth.holderColor, contested: st.koth.contested, topProgress: Math.round(st.koth.topProgress), timeLeft: Math.round((st.koth.timeLeft ?? 90) * 10) / 10, overtime: Boolean(st.koth.overtime) } : null,
       fighters: st.fighters.map((f) => ({
         id: f.id,
@@ -1815,6 +2930,15 @@ export class GameRoom {
         spawnInvuln: Math.round((f.spawnInvuln || 0) * 10) / 10,
         respawnTimer: Math.round((f.respawnTimer || 0) * 10) / 10,
         markTimer: Math.round(f.markTimer * 10) / 10,
+        stunTimer: Math.round((f.stunTimer || 0) * 100) / 100,
+        rootTimer: Math.round((f.rootTimer || 0) * 100) / 100,
+        nailStacks: f.nailData?.stacks || 0,
+        hakiStacks: f.hakiStacks || 0,
+        meleeComboStage: f.meleeComboStage || 0,
+        meleeChargeRatio: f.meleeCharge ? Math.round(clamp(f.meleeCharge.time / 0.65, 0, 1) * 100) / 100 : 0,
+        meleeChargeReady: Boolean(f.meleeCharge && f.meleeCharge.time >= 0.25),
+        chainsawSpinning: Boolean(f.chainsawSpin),
+        chainsawHeat: f.chainsawSpin ? Math.round(f.chainsawSpin.heat * 100) / 100 : 0,
         flash: f.flash,
         alive: f.alive,
         kills: f.kills,
@@ -1827,8 +2951,10 @@ export class GameRoom {
         x: Math.round(pr.x),
         y: Math.round(pr.y),
         angle: Math.round(pr.angle * 100) / 100,
+        fistSide: pr.fistSide || 1,
         radius: pr.radius,
         color: pr.color,
+        chroma: pr.chroma || '',
         visualModel: pr.visualModel,
         customPolygon: pr.customPolygon,
         fxStyle: pr.fxStyle || '',
@@ -1880,16 +3006,26 @@ export class GameRoom {
       })),
       minions: st.minions.map((m) => ({
         ownerId: m.ownerId,
+        ownerName: m.ownerName || m.owner?.name || '',
         x: Math.round(m.x),
         y: Math.round(m.y),
         angle: Math.round(m.angle * 100) / 100,
         radius: m.radius,
         hp: Math.round(m.hp),
         maxHp: m.maxHp,
+        life: Math.round(m.life * 100) / 100,
+        maxLife: m.maxLife || 5,
         color: m.color,
+        chroma: m.chroma || '',
         visualModel: m.visualModel,
         customPolygon: m.customPolygon,
         fxStyle: m.fxStyle || '',
+        dogState: m.dogState || 'chase',
+        frenzied: Boolean(m.frenzied),
+        overdrive: Math.round((m.overdrive || 0) * 100) / 100,
+        overheating: Boolean(m.overheating),
+        walkPhase: Math.round((m.walkPhase || 0) * 100) / 100,
+        cloneBurst: Math.round((m.cloneBurst || 0) * 100) / 100,
         punchAnim: Math.round((m.punchAnim || 0) * 100) / 100,
         flash: m.flash,
       })),

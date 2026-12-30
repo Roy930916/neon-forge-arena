@@ -190,6 +190,10 @@ wss.on('connection', (ws) => {
       if (activeRoom && activePlayerId) activeRoom.handleInput(activePlayerId, msg);
     } else if (msg.type === 'cast') {
       if (activeRoom && activePlayerId) activeRoom.handleCast(activePlayerId, msg);
+    } else if (msg.type === 'melee_hold') {
+      if (activeRoom && activePlayerId) activeRoom.handleMeleeHold(activePlayerId, msg);
+    } else if (msg.type === 'melee_release') {
+      if (activeRoom && activePlayerId) activeRoom.handleMeleeRelease(activePlayerId, msg);
     } else if (msg.type === 'cast_ult') {
       if (activeRoom && activePlayerId) activeRoom.handleCastUlt(activePlayerId, msg);
     } else if (msg.type === 'rematch') {

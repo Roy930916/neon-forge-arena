@@ -35,6 +35,7 @@ function init() {
   settingsModal = new SettingsModalController(() => {
     titleScreen?.syncSoundButton();
     workshop?.syncSoundButton();
+    workshop?.renderAll();
   });
 
   arena = new ArenaEngine(

@@ -119,6 +119,12 @@ const ICON_PATHS = {
     <path d="M6.5 6.5H3.8a2.5 2.5 0 0 0 2.7 3.8M17.5 6.5h2.7a2.5 2.5 0 0 1-2.7 3.8M12 15.2v4.3M8 20h8" fill="none" stroke="${INK}" stroke-width="2.3" stroke-linecap="round"/>`,
   star: `
     <path d="M12 3l2.8 5.7 6.2.9-4.5 4.4 1.1 6.2L12 17.3 6.4 20.2l1.1-6.2L3 9.6l6.2-.9L12 3z" fill="#FFE600" stroke="${INK}" stroke-width="2.3" stroke-linejoin="round"/>`,
+  starOutline: `
+    <path d="M12 3l2.8 5.7 6.2.9-4.5 4.4 1.1 6.2L12 17.3 6.4 20.2l1.1-6.2L3 9.6l6.2-.9L12 3z" fill="none" stroke="${INK}" stroke-width="2.2" stroke-linejoin="round"/>`,
+  info: `
+    <circle cx="12" cy="12" r="8.8" fill="none" stroke="${INK}" stroke-width="2.2"/>
+    <circle cx="12" cy="8.2" r="1.2" fill="${INK}"/>
+    <path d="M12 11.2v5" stroke="${INK}" stroke-width="2.3" stroke-linecap="round"/>`,
   bolt: `
     <path d="M13.5 2.5L5.5 13h5.5l-1.5 8.5L18.5 11H13l.5-8.5z" fill="#B8FF00" stroke="${INK}" stroke-width="2.3" stroke-linejoin="round"/>`,
   target: `
@@ -302,6 +308,59 @@ const ICON_PATHS = {
     <path d="M5 18.5L15 8.5l2.5-2.5 2 2-2.5 2.5-10 10L5 18.5z" fill="#CBD5E1" stroke="${INK}" stroke-width="2" stroke-linejoin="round"/>
     <rect x="13.5" y="5.5" width="4.5" height="6" rx="1" transform="rotate(-45 15.75 8.5)" fill="#FFE600" stroke="${INK}" stroke-width="1.7"/>
     <path d="M5.5 8.5l2-1.5M7 5l1 2" stroke="#FFE600" stroke-width="1.8" stroke-linecap="round"/>`,
+
+  // === 4 ANIME PROJECTILE BESPOKE ICONS ===
+  hollow_purple: `
+    <ellipse cx="12" cy="12" rx="9.5" ry="4" transform="rotate(-32 12 12)" fill="none" stroke="#00D4FF" stroke-width="2"/>
+    <ellipse cx="12" cy="12" rx="9.5" ry="4" transform="rotate(32 12 12)" fill="none" stroke="#FF1E6E" stroke-width="2"/>
+    <circle cx="12" cy="12" r="5.8" fill="#9B4DFF" stroke="${INK}" stroke-width="2"/>
+    <circle cx="12" cy="12" r="2.7" fill="#2B0859" stroke="#FFFFFF" stroke-width="1.2"/>
+    <circle cx="10.2" cy="10.2" r="1.1" fill="#FFFFFF"/>`,
+  kame_beam: `
+    <path d="M7.5 8.2h13v7.6h-13z" fill="#00D4FF" stroke="${INK}" stroke-width="2" stroke-linejoin="round"/>
+    <path d="M8 10.6h12.2v2.8H8z" fill="#FFFFFF"/>
+    <ellipse cx="14" cy="12" rx="1.6" ry="5.6" fill="none" stroke="${INK}" stroke-width="1.7"/>
+    <ellipse cx="18.2" cy="12" rx="1.4" ry="4.8" fill="none" stroke="#FFFFFF" stroke-width="1.4"/>
+    <circle cx="6.5" cy="12" r="4.6" fill="#00D4FF" stroke="${INK}" stroke-width="2"/>
+    <circle cx="6.5" cy="12" r="2.2" fill="#FFFFFF"/>`,
+  shuriken: `
+    <path d="M12 2.5L14.6 9.4L21.5 12L14.6 14.6L12 21.5L9.4 14.6L2.5 12L9.4 9.4Z" fill="#DCE4EC" stroke="${INK}" stroke-width="1.9" stroke-linejoin="round"/>
+    <circle cx="12" cy="12" r="2.2" fill="#FFFDF9" stroke="${INK}" stroke-width="1.7"/>
+    <path d="M4.2 6.8A9.5 9.5 0 0 1 8.5 3.6M19.8 17.2A9.5 9.5 0 0 1 15.5 20.4" fill="none" stroke="#00D4FF" stroke-width="1.8" stroke-linecap="round"/>`,
+  ora_fists: `
+    <rect x="9" y="6" width="11.5" height="9.2" rx="2.8" fill="#9B4DFF" stroke="${INK}" stroke-width="2"/>
+    <path d="M12.5 6v4.6M15.8 6v4.6M18.5 6.5v4.1M9 11h11.2" stroke="${INK}" stroke-width="1.5" stroke-linecap="round"/>
+    <rect x="7" y="14.5" width="7" height="3.5" rx="1.2" fill="#FFE600" stroke="${INK}" stroke-width="1.7"/>
+    <path d="M2.5 8.5h4.5M3.5 12h3.5M2.5 15.5h3" stroke="#FFE600" stroke-width="2" stroke-linecap="round"/>`,
+
+  // === 2 ANIME SUMMON + 4 ANIME TETHER BESPOKE ICONS ===
+  shadow_clone: `
+    <circle cx="9" cy="9.5" r="4.2" fill="#FFE600" stroke="${INK}" stroke-width="1.8"/>
+    <path d="M5.2 8.2h7.6" stroke="#1D5BFF" stroke-width="2"/>
+    <circle cx="15.2" cy="11" r="4.2" fill="#FFFDF9" stroke="${INK}" stroke-width="1.8"/>
+    <path d="M11.4 9.7h7.6" stroke="#1D5BFF" stroke-width="2"/>
+    <path d="M15.5 16l1.5 2.5 2.8-.6-1.5 2.4 1 2.2-2.6-1-2.2 1.4.4-2.6-2-1.8 2.6-.5z" fill="#FF6B00" stroke="${INK}" stroke-width="1.4" stroke-linejoin="round"/>`,
+  stand_spirit: `
+    <path d="M6.5 11.5C6.5 7 9 4.5 12 4.5s5.5 2.5 5.5 7v5.5l-5.5 2.5-5.5-2.5v-5.5z" fill="#00D4FF" stroke="${INK}" stroke-width="1.9" stroke-linejoin="round"/>
+    <path d="M8.5 10.5l3.5 1.2 3.5-1.2" fill="none" stroke="${INK}" stroke-width="1.8" stroke-linecap="round"/>
+    <path d="M12 2.2l1 2.2 2.3.3-1.7 1.5.4 2.2L12 7.3l-2 1.1.4-2.2-1.7-1.5 2.3-.3 1-2.2z" fill="#FFE600" stroke="${INK}" stroke-width="1.3" stroke-linejoin="round"/>`,
+  kurapika_chain: `
+    <path d="M4 19.5l5.5-5.5" stroke="${INK}" stroke-width="2.4" stroke-linecap="round"/>
+    <ellipse cx="7.5" cy="16" rx="3" ry="1.8" transform="rotate(-45 7.5 16)" fill="#FFE600" stroke="${INK}" stroke-width="1.7"/>
+    <ellipse cx="11.5" cy="12" rx="3" ry="1.8" transform="rotate(-45 11.5 12)" fill="#FFE600" stroke="${INK}" stroke-width="1.7"/>
+    <polygon points="13.5,10.5 20.5,3.5 17.5,12.5 14.5,12" fill="#FFE600" stroke="${INK}" stroke-width="1.8" stroke-linejoin="round"/>`,
+  odm_grapple: `
+    <path d="M3.5 19.5L17 6M6.5 20.5L19.5 8" stroke="${INK}" stroke-width="1.9" stroke-linecap="round"/>
+    <polygon points="15.5,4.5 21,3 19.5,8.5" fill="#00D4FF" stroke="${INK}" stroke-width="1.7" stroke-linejoin="round"/>
+    <circle cx="6.2" cy="18" r="2.6" fill="#FFFFFF" stroke="${INK}" stroke-width="1.5"/>`,
+  boogie_woogie: `
+    <path d="M4.5 16.5L9.5 7.5l2.5 2-4.2 8.2-3.3-1.2z" fill="#FFE600" stroke="${INK}" stroke-width="1.8" stroke-linejoin="round"/>
+    <path d="M19.5 16.5L14.5 7.5l-2.5 2 4.2 8.2 3.3-1.2z" fill="#9B4DFF" stroke="${INK}" stroke-width="1.8" stroke-linejoin="round"/>
+    <path d="M12 2.5v3M8.2 4l1.5 2M15.8 4l-1.5 2" stroke="#FF1E6E" stroke-width="1.9" stroke-linecap="round"/>`,
+  shadow_bind: `
+    <path d="M3 19.5L8 15l3 2 5.5-6.5" fill="none" stroke="${INK}" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M3 19.5L8 15l3 2 5.5-6.5" fill="none" stroke="#1D5BFF" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="17.5" cy="8.5" r="3.6" fill="${INK}" stroke="#1D5BFF" stroke-width="1.6"/>`,
 };
 
 export const CATEGORY_ICON_NAME = {
